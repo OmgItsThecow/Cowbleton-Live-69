@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AbletonMacroControl"
+rootProject.name = "CowbletonLive"
 include(":app")

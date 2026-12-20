@@ -1,4 +1,4 @@
-# Ableton Macro Control (Android + WebSocket Bridge)
+# Cowbleton Live (Android + WebSocket Bridge)
 
 App nativa de Android (**Kotlin + Jetpack Compose**) para controlar **Macros y FX de Ableton Live** por red local mediante un **bridge WebSocket en Python** con **autodescubrimiento UDP**.
 
