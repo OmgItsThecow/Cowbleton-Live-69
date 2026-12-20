@@ -91,7 +91,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("Cowbleton Live", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Cowbleton Live 69", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(state.statusText, color = Color(0xFF9E9EA6), fontSize = 12.sp)
             }
             if (state.connected) {
