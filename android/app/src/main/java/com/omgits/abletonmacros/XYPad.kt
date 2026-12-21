@@ -36,13 +36,16 @@ fun XYPad(
     yLabel: String,
     xValue: Float,
     yValue: Float,
-    accentColor: Color = Color(0xFFFF2BD6),
+    accentColor: Color = AbletonColors.Amber,
     onValuesChange: (Float, Float) -> Unit,
-    onValuesChangeFinished: () -> Unit = {},
+    onValuesChangeFinished: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val currentX by rememberUpdatedState(xValue)
+    val currentY by rememberUpdatedState(yValue)
     val currentOnValuesChange by rememberUpdatedState(onValuesChange)
     val currentOnFinished by rememberUpdatedState(onValuesChangeFinished)
+    val padShape = RoundedCornerShape(14.dp)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -50,16 +53,16 @@ fun XYPad(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "X: $xLabel (${(xValue * 100).toInt()}%)",
-                color = accentColor,
-                fontSize = 12.sp,
+                text = "X · $xLabel ${(xValue * 100).toInt()}%",
+                color = AbletonColors.AccentSoft,
+                fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "Y: $yLabel (${(yValue * 100).toInt()}%)",
-                color = Color(0xFF00E5FF),
-                fontSize = 12.sp,
+                text = "Y · $yLabel ${(yValue * 100).toInt()}%",
+                color = AbletonColors.Cyan,
+                fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
             )
@@ -71,21 +74,21 @@ fun XYPad(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(padShape)
                 .background(AbletonColors.SurfaceRecessed)
-                .border(1.dp, AbletonColors.Border, RoundedCornerShape(4.dp))
+                .border(1.dp, AbletonColors.Border, padShape)
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                         val ny = (1f - offset.y / size.height.toFloat()).coerceIn(0f, 1f)
                         currentOnValuesChange(nx, ny)
-                        currentOnFinished()
+                        currentOnFinished(nx, ny)
                     }
                 }
                 .pointerInput(Unit) {
                     detectDragGestures(
-                        onDragEnd = { currentOnFinished() },
-                        onDragCancel = { currentOnFinished() },
+                        onDragEnd = { currentOnFinished(currentX, currentY) },
+                        onDragCancel = { currentOnFinished(currentX, currentY) },
                     ) { change, _ ->
                         change.consume()
                         val nx = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -99,7 +102,7 @@ fun XYPad(
                 val w = size.width
                 val h = size.height
 
-                // Subtle technical grid
+                // Subtle 4x4 grid
                 val gridColor = AbletonColors.SurfaceHeader
                 for (i in 1..3) {
                     val fx = w * (i / 4f)
@@ -108,18 +111,18 @@ fun XYPad(
                     drawLine(gridColor, Offset(0f, fy), Offset(w, fy), strokeWidth = 1.dp.toPx())
                 }
 
-                // Current XY position
                 val px = xValue.coerceIn(0f, 1f) * w
                 val py = (1f - yValue.coerceIn(0f, 1f)) * h
 
                 // Crosshair
-                drawLine(accentColor.copy(alpha = 0.5f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.5.dp.toPx())
-                drawLine(Color(0xFF00E5FF).copy(alpha = 0.5f), Offset(0f, py), Offset(w, py), strokeWidth = 1.5.dp.toPx())
+                drawLine(accentColor.copy(alpha = 0.45f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.5.dp.toPx())
+                drawLine(AbletonColors.Cyan.copy(alpha = 0.45f), Offset(0f, py), Offset(w, py), strokeWidth = 1.5.dp.toPx())
 
-                // Puck
-                drawCircle(accentColor.copy(alpha = 0.28f), radius = 22.dp.toPx(), center = Offset(px, py))
-                drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(px, py))
-                drawCircle(accentColor, radius = 5.dp.toPx(), center = Offset(px, py))
+                // Layered puck with soft orchid-violet halo
+                drawCircle(AbletonColors.Violet.copy(alpha = 0.22f), radius = 28.dp.toPx(), center = Offset(px, py))
+                drawCircle(accentColor.copy(alpha = 0.32f), radius = 18.dp.toPx(), center = Offset(px, py))
+                drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(px, py))
+                drawCircle(accentColor, radius = 4.5.dp.toPx(), center = Offset(px, py))
             }
         }
     }

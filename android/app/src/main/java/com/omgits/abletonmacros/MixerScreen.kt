@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -38,7 +39,7 @@ fun MixerScreen(
     selectedTrackIndex: Int,
     onSelectTrack: (Int) -> Unit,
     onCreateTrack: (String) -> Unit,
-    onSetMixer: (Int, String, Any) -> Unit,
+    onSetMixer: (Int, String, Any, Boolean) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         // Track creation bar
@@ -48,23 +49,29 @@ fun MixerScreen(
         ) {
             Button(
                 onClick = { onCreateTrack("midi") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, AbletonColors.Cyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
             ) {
-                Text("+ Canal MIDI", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("+ Canal MIDI", color = AbletonColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             Button(
                 onClick = { onCreateTrack("audio") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F5B8)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, AbletonColors.Green.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
             ) {
-                Text("+ Canal Audio", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("+ Canal Audio", color = AbletonColors.Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Scrollable horizontal + vertical channel strips
         Row(
@@ -79,18 +86,18 @@ fun MixerScreen(
                 val stripColor = remember(track.colorHex) {
                     runCatching {
                         Color(android.graphics.Color.parseColor(track.colorHex))
-                    }.getOrDefault(Color(0xFFFF2BD6))
+                    }.getOrDefault(AbletonColors.Amber)
                 }
 
                 Column(
                     modifier = Modifier
-                        .width(126.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF171C24))
+                        .width(132.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AbletonColors.Surface)
                         .border(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) stripColor else Color(0xFF262C3D),
-                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) AbletonColors.Amber else AbletonColors.Border,
+                            shape = RoundedCornerShape(14.dp),
                         )
                         .padding(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -102,52 +109,59 @@ fun MixerScreen(
                             .clip(RoundedCornerShape(2.dp))
                             .background(stripColor)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = track.name,
-                        color = Color.White,
+                        color = AbletonColors.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = track.type.uppercase(),
-                        color = Color(0xFF8E8E96),
+                        color = AbletonColors.TextMuted,
                         fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // M / S / R toggles
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        MixerToggle("M", track.mute, Color(0xFFFF2BD6), Modifier.weight(1f)) {
-                            onSetMixer(track.index, "mute", !track.mute)
+                        MixerToggle("M", track.mute, AbletonColors.Amber, Modifier.weight(1f)) {
+                            onSetMixer(track.index, "mute", !track.mute, true)
                         }
-                        MixerToggle("S", track.solo, Color(0xFF9B5CFF), Modifier.weight(1f)) {
-                            onSetMixer(track.index, "solo", !track.solo)
+                        MixerToggle("S", track.solo, AbletonColors.Violet, Modifier.weight(1f)) {
+                            onSetMixer(track.index, "solo", !track.solo, true)
                         }
-                        MixerToggle("R", track.arm, Color(0xFFFF3D81), Modifier.weight(1f)) {
-                            onSetMixer(track.index, "arm", !track.arm)
+                        MixerToggle("R", track.arm, AbletonColors.Red, Modifier.weight(1f)) {
+                            onSetMixer(track.index, "arm", !track.arm, true)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Volume
                     Text(
                         text = "VOL ${(track.volume * 100).toInt()}%",
-                        color = Color(0xFFCCCCCC),
+                        color = AbletonColors.TextSecondary,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                     Slider(
                         value = track.volume,
-                        onValueChange = { onSetMixer(track.index, "volume", it) },
+                        onValueChange = { onSetMixer(track.index, "volume", it, false) },
+                        onValueChangeFinished = { onSetMixer(track.index, "volume", track.volume, true) },
                         valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(thumbColor = stripColor, activeTrackColor = stripColor),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AbletonColors.AccentSoft,
+                            activeTrackColor = AbletonColors.Amber,
+                            inactiveTrackColor = AbletonColors.SurfaceHeader,
+                        ),
                     )
 
                     // Pan
@@ -158,30 +172,37 @@ fun MixerScreen(
                     }
                     Text(
                         text = "PAN $panLabel",
-                        color = Color(0xFF9E9EA6),
+                        color = AbletonColors.TextSecondary,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                     Slider(
                         value = track.pan,
-                        onValueChange = { onSetMixer(track.index, "pan", it) },
+                        onValueChange = { onSetMixer(track.index, "pan", it, false) },
+                        onValueChangeFinished = { onSetMixer(track.index, "pan", track.pan, true) },
                         valueRange = -1f..1f,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF56607E)),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AbletonColors.TextPrimary,
+                            activeTrackColor = AbletonColors.Violet,
+                            inactiveTrackColor = AbletonColors.SurfaceHeader,
+                        ),
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = { onSelectTrack(track.index) },
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) stripColor else Color(0xFF262C3D)
+                            containerColor = if (isSelected) AbletonColors.Amber else AbletonColors.SurfaceHeader
                         ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
                     ) {
                         Text(
                             text = if (isSelected) "Activo" else "Macros",
-                            color = if (isSelected) Color.Black else Color.White,
+                            color = Color.White,
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -200,15 +221,16 @@ private fun MixerToggle(
 ) {
     Button(
         onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) activeColor else Color(0xFF1F2433)
+            containerColor = if (active) activeColor else AbletonColors.SurfaceHeader
         ),
         contentPadding = PaddingValues(0.dp),
         modifier = modifier.height(30.dp),
     ) {
         Text(
             text = label,
-            color = if (active) Color.Black else Color(0xFFCCCCCC),
+            color = if (active) Color.White else AbletonColors.TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
         )

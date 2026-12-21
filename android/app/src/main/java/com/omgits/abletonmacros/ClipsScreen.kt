@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -26,7 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -37,9 +41,44 @@ fun ClipsScreen(
     onFireClip: (Int, Int) -> Unit,
     onStopTrack: (Int) -> Unit,
     onFireScene: (Int) -> Unit,
+    onRefresh: () -> Unit = {},
 ) {
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
+    val haptics = LocalHapticFeedback.current
+
+    if (tracks.isEmpty() || scenes.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(AbletonColors.Surface)
+                .border(1.dp, AbletonColors.Border, RoundedCornerShape(14.dp))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = if (tracks.isEmpty()) "Sin pistas detectadas" else "Sin escenas en la sesión",
+                    color = AbletonColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Abre un proyecto en Ableton Live con AbletonOSC activo y presiona Sincronizar.",
+                    color = AbletonColors.TextSecondary,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(onClick = onRefresh) {
+                    Text("Sincronizar ahora", color = AbletonColors.AccentSoft, fontSize = 12.sp)
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -57,117 +96,145 @@ fun ClipsScreen(
                     .horizontalScroll(hScroll),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Track headers + clip columns
                 tracks.forEach { track ->
                     val stripColor = remember(track.colorHex) {
                         runCatching {
                             Color(android.graphics.Color.parseColor(track.colorHex))
-                        }.getOrDefault(Color(0xFFFF2BD6))
+                        }.getOrDefault(AbletonColors.Amber)
                     }
 
-                Column(
-                    modifier = Modifier.width(108.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Header
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF171C24))
-                            .border(1.dp, stripColor, RoundedCornerShape(8.dp))
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier.width(108.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = track.name,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-
-                    // Clip slots aligned with scenes
-                    scenes.forEach { scene ->
-                        val clip = track.clips.firstOrNull { it.slot == scene.index }
-                        val state = clip?.state ?: "empty"
-                        val bg = when (state) {
-                            "playing" -> Color(0xFF00F5B8)
-                            "triggered" -> Color(0xFFFFC107)
-                            "stopped" -> Color(0xFF28282E)
-                            else -> Color(0xFF17171A)
-                        }
-                        val fg = if (state == "playing" || state == "triggered") Color.Black else Color.White
-
-                        Box(
+                        // Track header with top accent bar
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(bg)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (state == "stopped") stripColor.copy(alpha = 0.55f) else Color(0xFF202536),
-                                    shape = RoundedCornerShape(8.dp),
-                                )
-                                .clickable(enabled = state != "empty") {
-                                    onFireClip(track.index, scene.index)
-                                }
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center,
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AbletonColors.Surface)
+                                .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            if (state != "empty" && clip != null) {
-                                Text(
-                                    text = if (state == "playing") "▶ ${clip.name}" else clip.name,
-                                    color = fg,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (state == "playing") FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 2,
-                                )
-                            } else {
-                                Text("·", color = Color(0xFF44444C), fontSize = 16.sp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(stripColor)
+                            )
+                            Text(
+                                text = track.name,
+                                color = AbletonColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                            )
+                        }
+
+                        // Clip slots aligned with scenes
+                        scenes.forEach { scene ->
+                            val clip = track.clips.firstOrNull { it.slot == scene.index }
+                            val state = clip?.state ?: "empty"
+                            val bg = when (state) {
+                                "playing" -> AbletonColors.Green
+                                "triggered" -> AbletonColors.Yellow
+                                "stopped" -> AbletonColors.SurfaceHeader
+                                else -> AbletonColors.SurfaceRecessed
+                            }
+                            val fg = if (state == "playing" || state == "triggered") Color.Black else AbletonColors.TextPrimary
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(bg)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (state == "stopped") stripColor.copy(alpha = 0.55f) else AbletonColors.Border,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable(enabled = state != "empty") {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onFireClip(track.index, scene.index)
+                                    }
+                                    .padding(6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state != "empty" && clip != null) {
+                                    Text(
+                                        text = if (state == "playing") "▶ ${clip.name}" else clip.name,
+                                        color = fg,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (state == "playing") FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    Text("·", color = AbletonColors.TextMuted, fontSize = 16.sp)
+                                }
                             }
                         }
-                    }
 
-                    // Stop all clips on this track
-                    Button(
-                        onClick = { onStopTrack(track.index) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF262C3D)),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        modifier = Modifier.fillMaxWidth().height(34.dp),
-                    ) {
-                        Text("■ Stop", color = Color(0xFFCCCCCC), fontSize = 11.sp)
+                        // Stop all clips on this track
+                        Button(
+                            onClick = { onStopTrack(track.index) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().height(34.dp),
+                        ) {
+                            Text("■ Stop", color = AbletonColors.TextSecondary, fontSize = 11.sp)
+                        }
                     }
                 }
             }
-            } // end scrollable track columns
 
             // Scene launcher column (pinned right)
             Column(
-                modifier = Modifier.width(98.dp),
+                modifier = Modifier.width(96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF171C24))
-                        .padding(vertical = 8.dp, horizontal = 6.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AbletonColors.Surface)
+                        .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
+                        .padding(vertical = 9.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Escenas", color = Color(0xFFFF2BD6), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Escenas",
+                        color = AbletonColors.AccentSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
 
                 scenes.forEach { scene ->
                     Button(
-                        onClick = { onFireScene(scene.index) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF281736)),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onFireScene(scene.index)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.AccentDim),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .border(1.dp, AbletonColors.Violet.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
                     ) {
-                        Text("▶ ${scene.name}", color = Color(0xFFE580FF), fontSize = 11.sp, maxLines = 1)
+                        Text(
+                            "▶ ${scene.name}",
+                            color = AbletonColors.AccentSoft,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 

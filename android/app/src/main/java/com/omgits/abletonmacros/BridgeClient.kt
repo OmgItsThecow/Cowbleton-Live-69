@@ -3,6 +3,7 @@ package com.omgits.abletonmacros
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,12 +21,19 @@ import java.util.concurrent.TimeUnit
 class BridgeClient {
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
     private var webSocket: WebSocket? = null
 
     private val _state = MutableStateFlow(BridgeState())
     val state: StateFlow<BridgeState> = _state
+
+    private val lastSentMs = ConcurrentHashMap<String, Long>()
+    private val lastLocalEditMs = ConcurrentHashMap<String, Long>()
+    private val sendIntervalMs = 33L       // ~30 Hz max per parameter over Wi-Fi
+    private val echoSuppressMs = 150L      // Ignore OSC echo right after local drag
 
     suspend fun discoverBridges(timeoutMs: Int = 1500): List<DiscoveredBridge> =
         withContext(Dispatchers.IO) {
@@ -66,52 +74,62 @@ class BridgeClient {
         }
 
     fun connect(host: String, port: Int = 8765) {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return
         disconnect()
-        val url = "ws://$host:$port"
-        _state.value = _state.value.copy(statusText = "Conectando a $url...")
+        val url = "ws://$cleanHost:$port"
+        _state.update { it.copy(statusText = "Conectando a $cleanHost:$port...") }
         val request = Request.Builder().url(url).build()
-        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+        val socket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                _state.value = _state.value.copy(connected = true, statusText = "Conectado ($host:$port)")
+                if (this@BridgeClient.webSocket !== webSocket) return
+                _state.update { it.copy(connected = true, statusText = "Conectado ($cleanHost:$port)") }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (this@BridgeClient.webSocket !== webSocket) return
                 handleMessage(text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                _state.value = _state.value.copy(
-                    connected = false,
-                    statusText = "Error: ${t.message ?: "conexión fallida"}",
-                )
+                if (this@BridgeClient.webSocket !== webSocket) return
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        statusText = "Error: ${t.message ?: "conexión fallida"}",
+                    )
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                _state.value = _state.value.copy(connected = false, statusText = "Desconectado")
+                if (this@BridgeClient.webSocket !== webSocket) return
+                _state.update { it.copy(connected = false, statusText = "Desconectado") }
             }
         })
+        webSocket = socket
     }
 
     fun disconnect() {
-        webSocket?.close(1000, "user disconnect")
+        val prev = webSocket
         webSocket = null
+        prev?.close(1000, "user disconnect")
         lastSentMs.clear()
         lastLocalEditMs.clear()
-        _state.value = _state.value.copy(connected = false, statusText = "Desconectado")
+        _state.update { it.copy(connected = false, statusText = "Desconectado") }
+    }
+
+    fun requestSync() {
+        val payload = JSONObject().put("type", "get_state")
+        webSocket?.send(payload.toString())
     }
 
     fun selectTrack(trackIndex: Int) {
-        _state.value = _state.value.copy(selectedTrackIndex = trackIndex, selectedDeviceIndex = 0)
+        _state.update { it.copy(selectedTrackIndex = trackIndex, selectedDeviceIndex = 0) }
     }
 
     fun selectDevice(deviceIndex: Int) {
-        _state.value = _state.value.copy(selectedDeviceIndex = deviceIndex)
+        _state.update { it.copy(selectedDeviceIndex = deviceIndex) }
     }
-
-    private val lastSentMs = ConcurrentHashMap<String, Long>()
-    private val lastLocalEditMs = ConcurrentHashMap<String, Long>()
-    private val sendIntervalMs = 33L       // ~30 Hz max per parameter over Wi-Fi
-    private val echoSuppressMs = 150L      // Ignore OSC echo right after local drag
 
     fun setParam(trackIndex: Int, deviceIndex: Int, paramIndex: Int, value: Float, force: Boolean = false) {
         val clamped = value.coerceIn(0f, 1f)
@@ -138,6 +156,7 @@ class BridgeClient {
     }
 
     fun toggleDevice(trackIndex: Int, deviceIndex: Int, enabled: Boolean) {
+        updateDeviceToggle(trackIndex, deviceIndex, enabled)
         val payload = JSONObject()
             .put("type", "toggle_device")
             .put("track", trackIndex)
@@ -147,7 +166,9 @@ class BridgeClient {
     }
 
     fun togglePlay() {
-        val action = if (_state.value.isPlaying) "stop" else "play"
+        val nextPlaying = !_state.value.isPlaying
+        _state.update { it.copy(isPlaying = nextPlaying) }
+        val action = if (nextPlaying) "play" else "stop"
         val payload = JSONObject().put("type", "transport").put("action", action)
         webSocket?.send(payload.toString())
     }
@@ -161,10 +182,13 @@ class BridgeClient {
     }
 
     fun setMixer(trackIndex: Int, field: String, value: Any, force: Boolean = false) {
+        val key = "mixer:$trackIndex:$field"
+        val now = System.currentTimeMillis()
+        if (field == "volume" || field == "pan") {
+            lastLocalEditMs[key] = now
+        }
         updateMixerLocally(trackIndex, field, value)
         if (!force && (field == "volume" || field == "pan")) {
-            val key = "mixer:$trackIndex:$field"
-            val now = System.currentTimeMillis()
             val lastSent = lastSentMs[key] ?: 0L
             if ((now - lastSent) < sendIntervalMs) return
             lastSentMs[key] = now
@@ -211,11 +235,12 @@ class BridgeClient {
     private fun handleMessage(raw: String) {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (json.optString("type")) {
-            "state" -> parseFullState(json.getJSONObject("data"))
+            "state" -> json.optJSONObject("data")?.let { parseFullState(it) }
             "param_updated" -> {
-                val trackIdx = json.getInt("track")
-                val deviceIdx = json.getInt("device")
-                val paramIdx = json.getInt("param")
+                val trackIdx = json.optInt("track", -1)
+                val deviceIdx = json.optInt("device", -1)
+                val paramIdx = json.optInt("param", -1)
+                if (trackIdx < 0 || deviceIdx < 0 || paramIdx < 0) return
                 val key = "$trackIdx:$deviceIdx:$paramIdx"
                 val lastEdit = lastLocalEditMs[key] ?: 0L
                 if ((System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
@@ -223,37 +248,43 @@ class BridgeClient {
                         trackIdx,
                         deviceIdx,
                         paramIdx,
-                        json.getDouble("value").toFloat(),
+                        json.optDouble("value", 0.0).toFloat(),
                         json.optString("display", ""),
                     )
                 }
             }
             "device_toggled" -> updateDeviceToggle(
-                json.getInt("track"),
-                json.getInt("device"),
-                json.getBoolean("enabled"),
+                json.optInt("track", -1),
+                json.optInt("device", -1),
+                json.optBoolean("enabled", true),
             )
-            "mixer_updated" -> updateMixerLocally(
-                json.getInt("track"),
-                json.getString("field"),
-                json.get("value"),
-            )
-            "transport" -> _state.value = _state.value.copy(isPlaying = json.optBoolean("is_playing"))
+            "mixer_updated" -> {
+                val trackIdx = json.optInt("track", -1)
+                val field = json.optString("field")
+                if (trackIdx < 0 || field.isEmpty()) return
+                val key = "mixer:$trackIdx:$field"
+                val lastEdit = lastLocalEditMs[key] ?: 0L
+                if ((field != "volume" && field != "pan") || (System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
+                    updateMixerLocally(trackIdx, field, json.get("value"))
+                }
+            }
+            "transport" -> _state.update { it.copy(isPlaying = json.optBoolean("is_playing")) }
+            "tempo" -> _state.update { it.copy(tempo = json.optDouble("tempo", it.tempo.toDouble()).toFloat()) }
         }
     }
 
     private fun parseFullState(data: JSONObject) {
         val tracksJson = data.optJSONArray("tracks") ?: return
-        val tracks = mutableListOf<AbletonTrack>()
+        val tracks = ArrayList<AbletonTrack>(tracksJson.length())
         for (i in 0 until tracksJson.length()) {
             val t = tracksJson.getJSONObject(i)
             val devicesJson = t.optJSONArray("devices")
-            val devices = mutableListOf<AbletonDevice>()
+            val devices = ArrayList<AbletonDevice>(devicesJson?.length() ?: 0)
             if (devicesJson != null) {
                 for (j in 0 until devicesJson.length()) {
                     val d = devicesJson.getJSONObject(j)
                     val paramsJson = d.optJSONArray("params")
-                    val params = mutableListOf<MacroParam>()
+                    val params = ArrayList<MacroParam>(paramsJson?.length() ?: 0)
                     if (paramsJson != null) {
                         for (k in 0 until paramsJson.length()) {
                             val p = paramsJson.getJSONObject(k)
@@ -278,7 +309,7 @@ class BridgeClient {
                 }
             }
             val clipsJson = t.optJSONArray("clips")
-            val clips = mutableListOf<AbletonClip>()
+            val clips = ArrayList<AbletonClip>(clipsJson?.length() ?: 0)
             if (clipsJson != null) {
                 for (c in 0 until clipsJson.length()) {
                     val cj = clipsJson.getJSONObject(c)
@@ -296,7 +327,7 @@ class BridgeClient {
                     index = t.getInt("index"),
                     name = t.getString("name"),
                     type = t.optString("type", "midi"),
-                    colorHex = t.optString("color", "#FF9800"),
+                    colorHex = t.optString("color", "#D946EF"),
                     volume = t.optDouble("volume", 0.85).toFloat(),
                     pan = t.optDouble("pan", 0.0).toFloat(),
                     mute = t.optBoolean("mute", false),
@@ -308,7 +339,7 @@ class BridgeClient {
             )
         }
         val scenesJson = data.optJSONArray("scenes")
-        val scenes = mutableListOf<AbletonScene>()
+        val scenes = ArrayList<AbletonScene>(scenesJson?.length() ?: 0)
         if (scenesJson != null) {
             for (s in 0 until scenesJson.length()) {
                 val sj = scenesJson.getJSONObject(s)
@@ -316,7 +347,7 @@ class BridgeClient {
             }
         }
         val availJson = data.optJSONArray("available_devices")
-        val available = mutableListOf<AvailableDevice>()
+        val available = ArrayList<AvailableDevice>(availJson?.length() ?: 0)
         if (availJson != null) {
             for (i in 0 until availJson.length()) {
                 val a = availJson.getJSONObject(i)
@@ -328,43 +359,45 @@ class BridgeClient {
                 )
             }
         }
-        val curTrackIdx = _state.value.selectedTrackIndex
-        val safeTrackIdx = if (tracks.any { it.index == curTrackIdx }) curTrackIdx
-            else tracks.firstOrNull()?.index ?: 0
-        val curDevIdx = _state.value.selectedDeviceIndex
-        val safeDevIdx = tracks.firstOrNull { it.index == safeTrackIdx }?.devices
-            ?.let { devs -> if (devs.any { it.index == curDevIdx }) curDevIdx else devs.firstOrNull()?.index ?: 0 }
-            ?: 0
-        _state.value = _state.value.copy(
-            isPlaying = data.optBoolean("is_playing"),
-            tempo = data.optDouble("tempo", 120.0).toFloat(),
-            tracks = tracks,
-            selectedTrackIndex = safeTrackIdx,
-            selectedDeviceIndex = safeDevIdx,
-            scenes = if (scenes.isNotEmpty()) scenes else _state.value.scenes,
-            availableDevices = if (available.isNotEmpty()) available else _state.value.availableDevices,
-        )
+        _state.update { cur ->
+            val safeTrackIdx = if (tracks.any { it.index == cur.selectedTrackIndex }) cur.selectedTrackIndex
+                else tracks.firstOrNull()?.index ?: 0
+            val safeDevIdx = tracks.firstOrNull { it.index == safeTrackIdx }?.devices
+                ?.let { devs -> if (devs.any { it.index == cur.selectedDeviceIndex }) cur.selectedDeviceIndex else devs.firstOrNull()?.index ?: 0 }
+                ?: 0
+            cur.copy(
+                isPlaying = data.optBoolean("is_playing"),
+                tempo = data.optDouble("tempo", 120.0).toFloat(),
+                tracks = tracks,
+                selectedTrackIndex = safeTrackIdx,
+                selectedDeviceIndex = safeDevIdx,
+                scenes = if (scenes.isNotEmpty()) scenes else cur.scenes,
+                availableDevices = if (available.isNotEmpty()) available else cur.availableDevices,
+            )
+        }
     }
 
     private fun updateMixerLocally(trackIndex: Int, field: String, value: Any) {
-        val updatedTracks = _state.value.tracks.map { track ->
-            if (track.index != trackIndex) track
-            else when (field) {
-                "volume" -> {
-                    val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.volume
-                    track.copy(volume = v.coerceIn(0f, 1f))
+        _state.update { cur ->
+            val updatedTracks = cur.tracks.map { track ->
+                if (track.index != trackIndex) track
+                else when (field) {
+                    "volume" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.volume
+                        track.copy(volume = v.coerceIn(0f, 1f))
+                    }
+                    "pan" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.pan
+                        track.copy(pan = v.coerceIn(-1f, 1f))
+                    }
+                    "mute" -> track.copy(mute = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.mute))
+                    "solo" -> track.copy(solo = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.solo))
+                    "arm" -> track.copy(arm = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.arm))
+                    else -> track
                 }
-                "pan" -> {
-                    val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.pan
-                    track.copy(pan = v.coerceIn(-1f, 1f))
-                }
-                "mute" -> track.copy(mute = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.mute))
-                "solo" -> track.copy(solo = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.solo))
-                "arm" -> track.copy(arm = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.arm))
-                else -> track
             }
+            cur.copy(tracks = updatedTracks)
         }
-        _state.value = _state.value.copy(tracks = updatedTracks)
     }
 
     private fun updateParamLocally(
@@ -374,32 +407,36 @@ class BridgeClient {
         value: Float,
         display: String,
     ) {
-        val updatedTracks = _state.value.tracks.map { track ->
-            if (track.index != trackIndex) track
-            else track.copy(
-                devices = track.devices.map { dev ->
-                    if (dev.index != deviceIndex) dev
-                    else dev.copy(
-                        params = dev.params.map { param ->
-                            if (param.index != paramIndex) param
-                            else param.copy(value = value, display = display.ifEmpty { "${(value * 100).toInt()}%" })
-                        }
-                    )
-                }
-            )
+        _state.update { cur ->
+            val updatedTracks = cur.tracks.map { track ->
+                if (track.index != trackIndex) track
+                else track.copy(
+                    devices = track.devices.map { dev ->
+                        if (dev.index != deviceIndex) dev
+                        else dev.copy(
+                            params = dev.params.map { param ->
+                                if (param.index != paramIndex) param
+                                else param.copy(value = value, display = display.ifEmpty { "${(value * 100).toInt()}%" })
+                            }
+                        )
+                    }
+                )
+            }
+            cur.copy(tracks = updatedTracks)
         }
-        _state.value = _state.value.copy(tracks = updatedTracks)
     }
 
     private fun updateDeviceToggle(trackIndex: Int, deviceIndex: Int, enabled: Boolean) {
-        val updatedTracks = _state.value.tracks.map { track ->
-            if (track.index != trackIndex) track
-            else track.copy(
-                devices = track.devices.map { dev ->
-                    if (dev.index != deviceIndex) dev else dev.copy(enabled = enabled)
-                }
-            )
+        _state.update { cur ->
+            val updatedTracks = cur.tracks.map { track ->
+                if (track.index != trackIndex) track
+                else track.copy(
+                    devices = track.devices.map { dev ->
+                        if (dev.index != deviceIndex) dev else dev.copy(enabled = enabled)
+                    }
+                )
+            }
+            cur.copy(tracks = updatedTracks)
         }
-        _state.value = _state.value.copy(tracks = updatedTracks)
     }
 }

@@ -15,18 +15,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.cos
@@ -38,53 +43,69 @@ fun RotaryKnob(
     value: Float,
     displayValue: String,
     accentColor: Color = AbletonColors.Amber,
+    enabled: Boolean = true,
     onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit = {},
+    onValueChangeFinished: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val haptics = LocalHapticFeedback.current
+
+    val arcBrush = remember(accentColor, enabled) {
+        if (enabled) {
+            Brush.linearGradient(
+                colors = listOf(AbletonColors.Violet, accentColor, AbletonColors.AccentSoft)
+            )
+        } else {
+            Brush.linearGradient(colors = listOf(AbletonColors.TextMuted, AbletonColors.TextMuted))
+        }
+    }
+    val cardShape = RoundedCornerShape(12.dp)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
+            .clip(cardShape)
             .background(AbletonColors.Surface)
-            .border(1.dp, AbletonColors.Border, RoundedCornerShape(4.dp))
+            .border(1.dp, AbletonColors.Border, cardShape)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         currentOnValueChange(0.5f)
-                        currentOnFinished()
+                        currentOnFinished(0.5f)
                     },
                 )
             }
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragEnd = { currentOnFinished() },
-                    onDragCancel = { currentOnFinished() },
+                    onDragEnd = { currentOnFinished(currentValue) },
+                    onDragCancel = { currentOnFinished(currentValue) },
                 ) { _, dragAmount ->
                     val delta = -dragAmount / 280f
                     currentOnValueChange((currentValue + delta).coerceIn(0f, 1f))
                 }
             }
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .padding(vertical = 12.dp, horizontal = 10.dp),
     ) {
         Text(
             text = label.uppercase(),
             color = AbletonColors.TextSecondary,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.7.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Canvas(modifier = Modifier.size(84.dp)) {
-            val strokeWidth = 5.dp.toPx()
-            val arcSize = size.minDimension - strokeWidth
-            val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+        Spacer(modifier = Modifier.height(8.dp))
+        Canvas(modifier = Modifier.size(86.dp)) {
+            val strokeWidth = 5.5.dp.toPx()
+            val arcSize = size.minDimension - strokeWidth - 4.dp.toPx()
+            val pad = (size.minDimension - arcSize) / 2f
+            val topLeft = Offset(pad, pad)
             val startAngle = 135f
             val sweepTotal = 270f
             val clamped = value.coerceIn(0f, 1f)
@@ -92,53 +113,74 @@ fun RotaryKnob(
             val cy = size.height / 2f
             val outerR = arcSize / 2f
 
-            // Recessed dial face
+            // Recessed dial face with subtle rim
             drawCircle(
                 color = AbletonColors.SurfaceRecessed,
-                radius = outerR - strokeWidth * 0.9f,
+                radius = outerR - strokeWidth * 0.85f,
                 center = Offset(cx, cy),
             )
+            drawCircle(
+                color = AbletonColors.Border.copy(alpha = 0.6f),
+                radius = outerR - strokeWidth * 0.85f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx()),
+            )
 
-            // Outer ring track (sharp Butt cap like Ableton Live)
+            // Outer ring track
             drawArc(
-                color = Color(0xFF3A3A3A),
+                color = AbletonColors.SurfaceHeader,
                 startAngle = startAngle,
                 sweepAngle = sweepTotal,
                 useCenter = false,
                 topLeft = topLeft,
                 size = Size(arcSize, arcSize),
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
             )
 
-            // Active value arc
-            drawArc(
-                color = accentColor,
-                startAngle = startAngle,
-                sweepAngle = sweepTotal * clamped,
-                useCenter = false,
-                topLeft = topLeft,
-                size = Size(arcSize, arcSize),
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
-            )
+            // Soft glow under active arc
+            if (enabled && clamped > 0.005f) {
+                drawArc(
+                    color = accentColor.copy(alpha = 0.22f),
+                    startAngle = startAngle,
+                    sweepAngle = sweepTotal * clamped,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = Size(arcSize, arcSize),
+                    style = Stroke(width = strokeWidth + 4.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
 
-            // Radial needle pointer (Live Macro dial style)
+            // Active value arc (violet -> orchid-pink gradient)
+            if (clamped > 0.001f) {
+                drawArc(
+                    brush = arcBrush,
+                    startAngle = startAngle,
+                    sweepAngle = sweepTotal * clamped,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = Size(arcSize, arcSize),
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+            }
+
+            // Radial needle pointer
             val angleRad = Math.toRadians((startAngle + sweepTotal * clamped).toDouble())
-            val innerX = cx + (outerR * 0.28f * cos(angleRad)).toFloat()
-            val innerY = cy + (outerR * 0.28f * sin(angleRad)).toFloat()
-            val tipX = cx + (outerR * 0.78f * cos(angleRad)).toFloat()
-            val tipY = cy + (outerR * 0.78f * sin(angleRad)).toFloat()
+            val innerX = cx + (outerR * 0.26f * cos(angleRad)).toFloat()
+            val innerY = cy + (outerR * 0.26f * sin(angleRad)).toFloat()
+            val tipX = cx + (outerR * 0.74f * cos(angleRad)).toFloat()
+            val tipY = cy + (outerR * 0.74f * sin(angleRad)).toFloat()
             drawLine(
-                color = AbletonColors.TextPrimary,
+                color = if (enabled) AbletonColors.TextPrimary else AbletonColors.TextMuted,
                 start = Offset(innerX, innerY),
                 end = Offset(tipX, tipY),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Square,
+                strokeWidth = 2.2.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = displayValue,
-            color = accentColor,
+            color = if (enabled) AbletonColors.AccentSoft else AbletonColors.TextMuted,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Medium,
