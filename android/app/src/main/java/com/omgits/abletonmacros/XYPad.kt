@@ -36,7 +36,7 @@ fun XYPad(
     yLabel: String,
     xValue: Float,
     yValue: Float,
-    accentColor: Color = Color(0xFFFF9800),
+    accentColor: Color = Color(0xFFFF2BD6),
     onValuesChange: (Float, Float) -> Unit,
     onValuesChangeFinished: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -58,7 +58,7 @@ fun XYPad(
             )
             Text(
                 text = "Y: $yLabel (${(yValue * 100).toInt()}%)",
-                color = Color(0xFF00BCD4),
+                color = Color(0xFF00E5FF),
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
@@ -114,7 +114,7 @@ fun XYPad(
 
                 // Crosshair
                 drawLine(accentColor.copy(alpha = 0.5f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.5.dp.toPx())
-                drawLine(Color(0xFF00BCD4).copy(alpha = 0.5f), Offset(0f, py), Offset(w, py), strokeWidth = 1.5.dp.toPx())
+                drawLine(Color(0xFF00E5FF).copy(alpha = 0.5f), Offset(0f, py), Offset(w, py), strokeWidth = 1.5.dp.toPx())
 
                 // Puck
                 drawCircle(accentColor.copy(alpha = 0.28f), radius = 22.dp.toPx(), center = Offset(px, py))

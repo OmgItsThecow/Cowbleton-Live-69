@@ -62,7 +62,7 @@ fun ClipsScreen(
                     val stripColor = remember(track.colorHex) {
                         runCatching {
                             Color(android.graphics.Color.parseColor(track.colorHex))
-                        }.getOrDefault(Color(0xFFFF9800))
+                        }.getOrDefault(Color(0xFFFF2BD6))
                     }
 
                 Column(
@@ -74,7 +74,7 @@ fun ClipsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF1E1E22))
+                            .background(Color(0xFF171C24))
                             .border(1.dp, stripColor, RoundedCornerShape(8.dp))
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center,
@@ -93,7 +93,7 @@ fun ClipsScreen(
                         val clip = track.clips.firstOrNull { it.slot == scene.index }
                         val state = clip?.state ?: "empty"
                         val bg = when (state) {
-                            "playing" -> Color(0xFF4CAF50)
+                            "playing" -> Color(0xFF00F5B8)
                             "triggered" -> Color(0xFFFFC107)
                             "stopped" -> Color(0xFF28282E)
                             else -> Color(0xFF17171A)
@@ -108,7 +108,7 @@ fun ClipsScreen(
                                 .background(bg)
                                 .border(
                                     width = 1.dp,
-                                    color = if (state == "stopped") stripColor.copy(alpha = 0.55f) else Color(0xFF2A2A30),
+                                    color = if (state == "stopped") stripColor.copy(alpha = 0.55f) else Color(0xFF202536),
                                     shape = RoundedCornerShape(8.dp),
                                 )
                                 .clickable(enabled = state != "empty") {
@@ -134,7 +134,7 @@ fun ClipsScreen(
                     // Stop all clips on this track
                     Button(
                         onClick = { onStopTrack(track.index) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E34)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF262C3D)),
                         contentPadding = PaddingValues(vertical = 4.dp),
                         modifier = Modifier.fillMaxWidth().height(34.dp),
                     ) {
@@ -153,21 +153,21 @@ fun ClipsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF1E1E22))
+                        .background(Color(0xFF171C24))
                         .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Escenas", color = Color(0xFFFF9800), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Escenas", color = Color(0xFFFF2BD6), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
                 scenes.forEach { scene ->
                     Button(
                         onClick = { onFireScene(scene.index) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF332614)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF281736)),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                     ) {
-                        Text("▶ ${scene.name}", color = Color(0xFFFFB74D), fontSize = 11.sp, maxLines = 1)
+                        Text("▶ ${scene.name}", color = Color(0xFFE580FF), fontSize = 11.sp, maxLines = 1)
                     }
                 }
 

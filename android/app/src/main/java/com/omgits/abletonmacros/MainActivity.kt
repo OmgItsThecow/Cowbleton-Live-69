@@ -109,7 +109,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         )
                     }
                     updateStatusMessage?.let { msg ->
-                        Text(msg, color = Color(0xFFFF9800), fontSize = 12.sp)
+                        Text(msg, color = Color(0xFFFF2BD6), fontSize = 12.sp)
                     }
                 }
             },
@@ -169,7 +169,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF141416))
+            .background(Color(0xFF0F1418))
             .padding(16.dp)
     ) {
         // Header + Transport
@@ -186,7 +186,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 Button(
                     onClick = { client.togglePlay() },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isPlaying) Color(0xFF4CAF50) else Color(0xFFFF9800)
+                        containerColor = if (state.isPlaying) Color(0xFF00F5B8) else Color(0xFFFF2BD6)
                     ),
                 ) {
                     Text(if (state.isPlaying) "STOP" else "PLAY")
@@ -235,7 +235,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Button(
                     onClick = { client.connect(bridge.host, bridge.port) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B2B31)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2433)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("${bridge.name} (${bridge.host}:${bridge.port})", color = Color.White)
@@ -312,7 +312,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
                 Text(
                     text = "Agregar a: ${currentTrack?.name ?: "Ningún canal"}",
-                    color = Color(0xFFFF9800),
+                    color = Color(0xFFFF2BD6),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -347,7 +347,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                     activeTab = 0
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E1E22)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171C24)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -449,7 +449,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 onClick = { expandXMenu = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("X: ${safeX.name} ▾", color = Color(0xFFFF9800), fontSize = 12.sp, maxLines = 1)
+                                Text("X: ${safeX.name} ▾", color = Color(0xFFFF2BD6), fontSize = 12.sp, maxLines = 1)
                             }
                             DropdownMenu(expanded = expandXMenu, onDismissRequest = { expandXMenu = false }) {
                                 params.forEachIndexed { idx, p ->
@@ -468,7 +468,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 onClick = { expandYMenu = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Y: ${safeY.name} ▾", color = Color(0xFF00BCD4), fontSize = 12.sp, maxLines = 1)
+                                Text("Y: ${safeY.name} ▾", color = Color(0xFF00E5FF), fontSize = 12.sp, maxLines = 1)
                             }
                             DropdownMenu(expanded = expandYMenu, onDismissRequest = { expandYMenu = false }) {
                                 params.forEachIndexed { idx, p ->
@@ -491,7 +491,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         yLabel = safeY.name,
                         xValue = safeX.value,
                         yValue = safeY.value,
-                        accentColor = if (currentDevice.enabled) Color(0xFFFF9800) else Color(0xFF66666E),
+                        accentColor = if (currentDevice.enabled) Color(0xFFFF2BD6) else Color(0xFF56607E),
                         onValuesChange = { nx, ny ->
                             client.setParam(currentTrack.index, currentDevice.index, safeX.index, nx)
                             client.setParam(currentTrack.index, currentDevice.index, safeY.index, ny)
@@ -509,7 +509,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 label = param.name,
                                 value = param.value,
                                 displayValue = param.display,
-                                accentColor = if (currentDevice.enabled) Color(0xFFFF9800) else Color(0xFF66666E),
+                                accentColor = if (currentDevice.enabled) Color(0xFFFF2BD6) else Color(0xFF56607E),
                                 onValueChange = { newVal ->
                                     client.setParam(currentTrack.index, currentDevice.index, param.index, newVal)
                                 },

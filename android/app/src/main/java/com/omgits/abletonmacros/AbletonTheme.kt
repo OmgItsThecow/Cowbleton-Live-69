@@ -9,33 +9,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Ableton Live 12 "Dark" inspired design tokens.
- * Flat, technical, sharp corners, hairline borders, high-contrast functional accents.
+ * Cowbleton Live 69 synthwave chrome palette (matched to the neon 69 launcher icon).
+ * Deep charcoal-navy surfaces with hot magenta, electric cyan, violet, and mint-teal accents.
  */
 object AbletonColors {
-    val Background = Color(0xFF1E1E1E)
-    val Surface = Color(0xFF2A2A2A)
-    val SurfaceRecessed = Color(0xFF141414)
-    val SurfaceHeader = Color(0xFF323232)
-    val Border = Color(0xFF3E3E3E)
-    val BorderActive = Color(0xFF666666)
+    val Background = Color(0xFF0F1418)
+    val Surface = Color(0xFF171C24)
+    val SurfaceRecessed = Color(0xFF0B0E12)
+    val SurfaceHeader = Color(0xFF1F2433)
+    val Border = Color(0xFF2A3044)
+    val BorderActive = Color(0xFF4B5478)
 
-    val TextPrimary = Color(0xFFE0E0E0)
-    val TextSecondary = Color(0xFF9A9A9A)
-    val TextMuted = Color(0xFF6B6B6B)
+    val TextPrimary = Color(0xFFF0F4FF)
+    val TextSecondary = Color(0xFF9EA6BD)
+    val TextMuted = Color(0xFF666F88)
 
-    val Amber = Color(0xFFFF9A00)      // Live accent / macro active
-    val Cyan = Color(0xFF00D3B7)       // MIDI / Y-axis
-    val Green = Color(0xFF49C658)      // Play / clip playing
-    val Yellow = Color(0xFFFFD000)     // Solo / triggered
-    val Red = Color(0xFFFF4757)        // Arm / record
+    val Amber = Color(0xFFFF2BD6)      // Primary neon magenta (from the 69 emblem)
+    val Cyan = Color(0xFF00E5FF)       // Electric chrome cyan (MIDI / Y-axis)
+    val Green = Color(0xFF00F5B8)      // Neon mint-teal (Play / clip playing)
+    val Yellow = Color(0xFF9B5CFF)     // Synthwave violet (Solo / triggered)
+    val Red = Color(0xFFFF3D81)        // Hot-pink red (Arm / record)
 }
 
 private val AbletonColorScheme = darkColorScheme(
     primary = AbletonColors.Amber,
-    onPrimary = Color.Black,
+    onPrimary = Color.White,
     secondary = AbletonColors.Cyan,
     onSecondary = Color.Black,
+    tertiary = AbletonColors.Yellow,
+    onTertiary = Color.White,
     background = AbletonColors.Background,
     onBackground = AbletonColors.TextPrimary,
     surface = AbletonColors.Surface,

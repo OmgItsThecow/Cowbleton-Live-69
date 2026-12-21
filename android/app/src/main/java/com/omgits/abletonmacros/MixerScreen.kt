@@ -48,7 +48,7 @@ fun MixerScreen(
         ) {
             Button(
                 onClick = { onCreateTrack("midi") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00BCD4)),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF)),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.weight(1f),
             ) {
@@ -56,7 +56,7 @@ fun MixerScreen(
             }
             Button(
                 onClick = { onCreateTrack("audio") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F5B8)),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.weight(1f),
             ) {
@@ -79,17 +79,17 @@ fun MixerScreen(
                 val stripColor = remember(track.colorHex) {
                     runCatching {
                         Color(android.graphics.Color.parseColor(track.colorHex))
-                    }.getOrDefault(Color(0xFFFF9800))
+                    }.getOrDefault(Color(0xFFFF2BD6))
                 }
 
                 Column(
                     modifier = Modifier
                         .width(126.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1E1E22))
+                        .background(Color(0xFF171C24))
                         .border(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) stripColor else Color(0xFF2E2E34),
+                            color = if (isSelected) stripColor else Color(0xFF262C3D),
                             shape = RoundedCornerShape(12.dp),
                         )
                         .padding(10.dp),
@@ -123,13 +123,13 @@ fun MixerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        MixerToggle("M", track.mute, Color(0xFFFF9800), Modifier.weight(1f)) {
+                        MixerToggle("M", track.mute, Color(0xFFFF2BD6), Modifier.weight(1f)) {
                             onSetMixer(track.index, "mute", !track.mute)
                         }
-                        MixerToggle("S", track.solo, Color(0xFF2196F3), Modifier.weight(1f)) {
+                        MixerToggle("S", track.solo, Color(0xFF9B5CFF), Modifier.weight(1f)) {
                             onSetMixer(track.index, "solo", !track.solo)
                         }
-                        MixerToggle("R", track.arm, Color(0xFFE53935), Modifier.weight(1f)) {
+                        MixerToggle("R", track.arm, Color(0xFFFF3D81), Modifier.weight(1f)) {
                             onSetMixer(track.index, "arm", !track.arm)
                         }
                     }
@@ -166,14 +166,14 @@ fun MixerScreen(
                         value = track.pan,
                         onValueChange = { onSetMixer(track.index, "pan", it) },
                         valueRange = -1f..1f,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF66666E)),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF56607E)),
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = { onSelectTrack(track.index) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) stripColor else Color(0xFF2E2E34)
+                            containerColor = if (isSelected) stripColor else Color(0xFF262C3D)
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -201,7 +201,7 @@ private fun MixerToggle(
     Button(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) activeColor else Color(0xFF2B2B31)
+            containerColor = if (active) activeColor else Color(0xFF1F2433)
         ),
         contentPadding = PaddingValues(0.dp),
         modifier = modifier.height(30.dp),
