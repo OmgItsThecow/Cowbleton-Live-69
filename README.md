@@ -1,29 +1,31 @@
-# Cowbleton Live 69 (Android + WebSocket Bridge)
+# Cowbleton Live 69 (Android + Windows Bridge)
 
-App nativa de Android (**Kotlin + Jetpack Compose**) para controlar **Macros y FX de Ableton Live** por red local mediante un **bridge WebSocket en Python** con **autodescubrimiento UDP**.
+App nativa de Android (**Kotlin + Jetpack Compose**) para controlar **Clips, Mixer, Macros y FX de Ableton Live** por Wi-Fi local mediante **CowbletonBridge.exe**.
 
-## Estructura
+## Uso rápido (usuarios)
 
-- `bridge/` — Servidor WebSocket (`:8765`) + respondedor de autodescubrimiento UDP (`:8766`) conectado a **AbletonOSC** (con modo `--mock` para probar sin Ableton abierto).
-- `android/` — Proyecto Android Studio nativo con Compose, OkHttp WebSocket, selector de tracks/dispositivos, bypass on/off y knobs rotativos multitouch (doble tap para resetear al 50%).
+1. Ve a [**Releases**](https://github.com/OmgItsThecow/Cowbleton-Live-69/releases/latest).
+2. Descarga **`CowbletonLive69-vX.X.X.apk`** e instálalo en tu teléfono Android.
+3. Descarga **`CowbletonBridge.exe`** en tu PC con Windows y ábrelo (no requiere Python). Cuando Windows Firewall pregunte, haz clic en **Allow / Permitir**.
+4. Asegúrate de tener **AbletonOSC** instalado y activo en Ableton Live, y que tu PC y teléfono estén en el mismo Wi-Fi.
+5. En la app, toca **Autodescubrir Ableton en Red Local** (o escribe la IP de tu PC manualmente).
 
-## 1. Ejecutar el bridge en tu PC
+## Para desarrolladores (desde el código fuente)
+
+### Bridge en Python
 
 ```bash
-cd bridge
+git clone https://github.com/OmgItsThecow/Cowbleton-Live-69.git
+cd Cowbleton-Live-69/bridge
 pip install -r requirements.txt
-
-# Probar con pistas y macros simuladas:
-python3 server.py --mock
 
 # Conectar a Ableton Live (requiere AbletonOSC instalado en Remote Scripts):
 python3 server.py
+
+# Probar con pistas y macros simuladas:
+python3 server.py --mock
 ```
 
-## 2. Compilar / instalar la app Android
+### App Android
 
-1. Abre la carpeta `android/` en **Android Studio**.
-2. Espera a que Gradle sincronice.
-3. Conecta tu celular por USB (con depuración USB activada) y presiona **Run**.
-4. Asegúrate de que tu PC y tu celular estén en el mismo Wi-Fi.
-5. En la app, toca **Autodescubrir Ableton en Red Local** (o escribe la IP manualmente si tu router bloquea broadcast UDP).
+Abre la carpeta `android/` en **Android Studio**, sincroniza Gradle y ejecuta **Run**.
