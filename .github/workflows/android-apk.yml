@@ -31,7 +31,14 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        env:
+          VER_NAME: "0.1.${{ github.run_number }}"
+          VER_CODE: "${{ github.run_number }}"
+        run: |
+          gradle assembleDebug \
+            -PappVersionName="${VER_NAME}" \
+            -PappVersionCode="${VER_CODE}" \
+            --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

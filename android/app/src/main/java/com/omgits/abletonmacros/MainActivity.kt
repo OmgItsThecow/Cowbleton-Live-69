@@ -17,16 +17,19 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,10 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val bridgeClient = BridgeClient()
@@ -66,6 +72,88 @@ class MainActivity : ComponentActivity() {
 fun AbletonMacrosScreen(client: BridgeClient) {
     val state by client.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf(0f) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val result = withContext(Dispatchers.IO) {
+            AndroidAppUpdater.checkForUpdate(context)
+        }
+        result.getOrNull()?.let { info ->
+            availableUpdate = info
+        }
+    }
+
+    availableUpdate?.let { info ->
+        AlertDialog(
+            onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
+            title = { Text("Actualización disponible: v${info.version}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Versión actual: v${AndroidAppUpdater.currentVersion}",
+                        color = Color(0xFF9E9EA6),
+                        fontSize = 12.sp,
+                    )
+                    if (info.notes.isNotBlank()) {
+                        Text(info.notes.take(400), fontSize = 13.sp)
+                    }
+                    if (isDownloadingUpdate) {
+                        LinearProgressIndicator(
+                            progress = { updateProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    updateStatusMessage?.let { msg ->
+                        Text(msg, color = Color(0xFFFF9800), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        scope.launch {
+                            isDownloadingUpdate = true
+                            updateProgress = 0f
+                            updateStatusMessage = "Descargando APK..."
+                            val downloadRes = withContext(Dispatchers.IO) {
+                                AndroidAppUpdater.downloadApk(context, info) { downloaded, total ->
+                                    if (total > 0L) {
+                                        updateProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                    }
+                                }
+                            }
+                            isDownloadingUpdate = false
+                            downloadRes.onSuccess { file ->
+                                val installRes = AndroidAppUpdater.installDownloadedApk(context, file)
+                                updateStatusMessage = installRes.getOrElse { it.message ?: "Error al instalar" }
+                            }.onFailure { err ->
+                                updateStatusMessage = err.message ?: "Error al descargar"
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (isDownloadingUpdate) "Descargando..." else "Descargar e instalar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        AndroidAppUpdater.setSkippedVersion(context, info.version)
+                        availableUpdate = null
+                    },
+                ) {
+                    Text("Omitir")
+                }
+            },
+        )
+    }
 
     var manualHost by remember { mutableStateOf("192.168.1.100") }
     var discovered by remember { mutableStateOf<List<DiscoveredBridge>>(emptyList()) }
