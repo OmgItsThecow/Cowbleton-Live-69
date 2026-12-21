@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -163,14 +166,16 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     var yParamIdx by remember { mutableStateOf(1) }
     var expandXMenu by remember { mutableStateOf(false) }
     var expandYMenu by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf(0) } // 0=Macros, 1=Mixer, 2=FX/Plugins
+    var activeTab by remember { mutableStateOf(3) } // 3=Clips, 1=Mixer, 0=Macros, 2=FX/Plugins
     var selectedCategory by remember { mutableStateOf("Todos") }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0F1418))
-            .padding(16.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         // Header + Transport
         Row(
@@ -248,11 +253,6 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                    label = { Text("Macros") },
-                )
-                FilterChip(
                     selected = activeTab == 3,
                     onClick = { activeTab = 3 },
                     label = { Text("Clips") },
@@ -263,9 +263,14 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     label = { Text("Mixer") },
                 )
                 FilterChip(
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
+                    label = { Text("Macros") },
+                )
+                FilterChip(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
-                    label = { Text("+ FX / Plugin") },
+                    label = { Text("+ FX") },
                 )
             }
 
@@ -382,25 +387,50 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             if (currentTrack != null && currentTrack.devices.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        currentTrack.devices.forEach { dev ->
-                            FilterChip(
-                                selected = dev.index == state.selectedDeviceIndex,
-                                onClick = { client.selectDevice(dev.index) },
-                                label = { Text(dev.name) },
-                            )
-                        }
+                    currentTrack.devices.forEach { dev ->
+                        FilterChip(
+                            selected = dev.index == state.selectedDeviceIndex,
+                            onClick = { client.selectDevice(dev.index) },
+                            label = { Text(dev.name) },
+                        )
                     }
-                    if (currentDevice != null) {
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // View mode switcher (Knobs vs XY Pad) + active device ON/OFF toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showXyPad,
+                        onClick = { showXyPad = false },
+                        label = { Text("Knobs") },
+                    )
+                    FilterChip(
+                        selected = showXyPad,
+                        onClick = { showXyPad = true },
+                        label = { Text("XY Pad") },
+                    )
+                }
+                if (currentTrack != null && currentDevice != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (currentDevice.enabled) "ON" else "OFF",
+                            color = if (currentDevice.enabled) Color(0xFF00F5B8) else Color(0xFF9EA6BD),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Switch(
                             checked = currentDevice.enabled,
                             onCheckedChange = { enabled ->
@@ -409,25 +439,6 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         )
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // View mode switcher: Knobs vs XY Pad
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = !showXyPad,
-                    onClick = { showXyPad = false },
-                    label = { Text("Knobs") },
-                )
-                FilterChip(
-                    selected = showXyPad,
-                    onClick = { showXyPad = true },
-                    label = { Text("XY Pad") },
-                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
