@@ -84,7 +84,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Build standalone CowbletonBridge.exe
-        run: pyinstaller --onefile --name CowbletonBridge server.py
+        run: pyinstaller --onefile --icon icon.ico --name CowbletonBridge server.py
 
       - name: Upload Windows bridge artifact
         uses: actions/upload-artifact@v4

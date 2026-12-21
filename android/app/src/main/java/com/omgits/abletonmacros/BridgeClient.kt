@@ -16,6 +16,8 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 class BridgeClient {
@@ -24,8 +26,22 @@ class BridgeClient {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
+    private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "cowbleton-reconnect").apply { isDaemon = true }
+    }
+
     @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var userDisconnected: Boolean = true
+    @Volatile
+    private var lastHost: String? = null
+    @Volatile
+    private var lastPort: Int = 8765
+    @Volatile
+    private var reconnectAttempt: Int = 0
+    @Volatile
+    private var reconnectTask: ScheduledFuture<*>? = null
 
     private val _state = MutableStateFlow(BridgeState())
     val state: StateFlow<BridgeState> = _state
@@ -76,14 +92,38 @@ class BridgeClient {
     fun connect(host: String, port: Int = 8765) {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty()) return
-        disconnect()
-        val url = "ws://$cleanHost:$port"
-        _state.update { it.copy(statusText = "Conectando a $cleanHost:$port...") }
+        cancelReconnect()
+        userDisconnected = false
+        reconnectAttempt = 0
+        lastHost = cleanHost
+        lastPort = port
+        openSocket(cleanHost, port, isRetry = false)
+    }
+
+    private fun openSocket(host: String, port: Int, isRetry: Boolean) {
+        val prev = webSocket
+        webSocket = null
+        prev?.cancel()
+
+        val url = "ws://$host:$port"
+        _state.update {
+            it.copy(
+                reconnecting = isRetry,
+                statusText = if (isRetry) "Reconectando ($host:$port)..." else "Conectando ($host:$port)...",
+            )
+        }
         val request = Request.Builder().url(url).build()
         val socket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (this@BridgeClient.webSocket !== webSocket) return
-                _state.update { it.copy(connected = true, statusText = "Conectado ($cleanHost:$port)") }
+                reconnectAttempt = 0
+                _state.update {
+                    it.copy(
+                        connected = true,
+                        reconnecting = false,
+                        statusText = "$host:$port",
+                    )
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -99,23 +139,60 @@ class BridgeClient {
                         statusText = "Error: ${t.message ?: "conexión fallida"}",
                     )
                 }
+                scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (this@BridgeClient.webSocket !== webSocket) return
                 _state.update { it.copy(connected = false, statusText = "Desconectado") }
+                if (!userDisconnected) {
+                    scheduleReconnect()
+                }
             }
         })
         webSocket = socket
     }
 
+    private fun scheduleReconnect() {
+        if (userDisconnected) return
+        val host = lastHost ?: return
+        val port = lastPort
+        cancelReconnect()
+        val delays = longArrayOf(1L, 2L, 4L, 8L, 15L)
+        val delaySec = delays[reconnectAttempt.coerceAtMost(delays.lastIndex)]
+        reconnectAttempt++
+        _state.update {
+            it.copy(
+                reconnecting = true,
+                statusText = "Reconectando en ${delaySec}s...",
+            )
+        }
+        reconnectTask = reconnectExecutor.schedule({
+            if (!userDisconnected) {
+                openSocket(host, port, isRetry = true)
+            }
+        }, delaySec, TimeUnit.SECONDS)
+    }
+
+    private fun cancelReconnect() {
+        reconnectTask?.cancel(false)
+        reconnectTask = null
+    }
+
     fun disconnect() {
+        userDisconnected = true
+        cancelReconnect()
+        reconnectAttempt = 0
         val prev = webSocket
         webSocket = null
         prev?.close(1000, "user disconnect")
         lastSentMs.clear()
         lastLocalEditMs.clear()
-        _state.update { it.copy(connected = false, statusText = "Desconectado") }
+        _state.update { it.copy(connected = false, reconnecting = false, statusText = "Desconectado") }
+    }
+
+    fun clearNotice() {
+        _state.update { it.copy(noticeText = null) }
     }
 
     fun requestSync() {
@@ -131,13 +208,16 @@ class BridgeClient {
         _state.update { it.copy(selectedDeviceIndex = deviceIndex) }
     }
 
+    fun restoreSelection(trackIndex: Int, deviceIndex: Int) {
+        _state.update { it.copy(selectedTrackIndex = trackIndex, selectedDeviceIndex = deviceIndex) }
+    }
+
     fun setParam(trackIndex: Int, deviceIndex: Int, paramIndex: Int, value: Float, force: Boolean = false) {
         val clamped = value.coerceIn(0f, 1f)
         val key = "$trackIndex:$deviceIndex:$paramIndex"
         val now = System.currentTimeMillis()
         lastLocalEditMs[key] = now
 
-        // Immediate local UI feedback for zero-latency feel
         updateParamLocally(trackIndex, deviceIndex, paramIndex, clamped, "${(clamped * 100).toInt()}%")
 
         val lastSent = lastSentMs[key] ?: 0L
@@ -173,6 +253,46 @@ class BridgeClient {
         webSocket?.send(payload.toString())
     }
 
+    fun setTempo(bpm: Float, force: Boolean = false) {
+        val clamped = bpm.coerceIn(20f, 999f)
+        val key = "song:tempo"
+        val now = System.currentTimeMillis()
+        lastLocalEditMs[key] = now
+        _state.update { it.copy(tempo = clamped) }
+        val lastSent = lastSentMs[key] ?: 0L
+        if (!force && (now - lastSent) < sendIntervalMs) return
+        lastSentMs[key] = now
+        val payload = JSONObject().put("type", "set_tempo").put("tempo", clamped.toDouble())
+        webSocket?.send(payload.toString())
+    }
+
+    fun tapTempo() {
+        val payload = JSONObject().put("type", "tap_tempo")
+        webSocket?.send(payload.toString())
+    }
+
+    fun setMaster(field: String, value: Float, force: Boolean = false) {
+        val clamped = value.coerceIn(0f, 1f)
+        val key = "master:$field"
+        val now = System.currentTimeMillis()
+        lastLocalEditMs[key] = now
+        _state.update {
+            when (field) {
+                "volume" -> it.copy(masterVolume = clamped)
+                "cue" -> it.copy(cueVolume = clamped)
+                else -> it
+            }
+        }
+        val lastSent = lastSentMs[key] ?: 0L
+        if (!force && (now - lastSent) < sendIntervalMs) return
+        lastSentMs[key] = now
+        val payload = JSONObject()
+            .put("type", "set_master")
+            .put("field", field)
+            .put("value", clamped.toDouble())
+        webSocket?.send(payload.toString())
+    }
+
     fun createTrack(trackType: String, name: String = "") {
         val payload = JSONObject()
             .put("type", "create_track")
@@ -182,13 +302,14 @@ class BridgeClient {
     }
 
     fun setMixer(trackIndex: Int, field: String, value: Any, force: Boolean = false) {
+        val isContinuous = field == "volume" || field == "pan" || field == "send_a" || field == "send_b"
         val key = "mixer:$trackIndex:$field"
         val now = System.currentTimeMillis()
-        if (field == "volume" || field == "pan") {
+        if (isContinuous) {
             lastLocalEditMs[key] = now
         }
         updateMixerLocally(trackIndex, field, value)
-        if (!force && (field == "volume" || field == "pan")) {
+        if (!force && isContinuous) {
             val lastSent = lastSentMs[key] ?: 0L
             if ((now - lastSent) < sendIntervalMs) return
             lastSentMs[key] = now
@@ -232,6 +353,12 @@ class BridgeClient {
         webSocket?.send(payload.toString())
     }
 
+    fun shutdown() {
+        disconnect()
+        reconnectExecutor.shutdownNow()
+        httpClient.dispatcher.executorService.shutdown()
+    }
+
     private fun handleMessage(raw: String) {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (json.optString("type")) {
@@ -262,14 +389,38 @@ class BridgeClient {
                 val trackIdx = json.optInt("track", -1)
                 val field = json.optString("field")
                 if (trackIdx < 0 || field.isEmpty()) return
+                val isContinuous = field == "volume" || field == "pan" || field == "send_a" || field == "send_b"
                 val key = "mixer:$trackIdx:$field"
                 val lastEdit = lastLocalEditMs[key] ?: 0L
-                if ((field != "volume" && field != "pan") || (System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
+                if (!isContinuous || (System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
                     updateMixerLocally(trackIdx, field, json.get("value"))
                 }
             }
+            "master_updated" -> {
+                val field = json.optString("field")
+                val value = json.optDouble("value", 0.85).toFloat().coerceIn(0f, 1f)
+                val lastEdit = lastLocalEditMs["master:$field"] ?: 0L
+                if ((System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
+                    _state.update {
+                        when (field) {
+                            "volume" -> it.copy(masterVolume = value)
+                            "cue" -> it.copy(cueVolume = value)
+                            else -> it
+                        }
+                    }
+                }
+            }
             "transport" -> _state.update { it.copy(isPlaying = json.optBoolean("is_playing")) }
-            "tempo" -> _state.update { it.copy(tempo = json.optDouble("tempo", it.tempo.toDouble()).toFloat()) }
+            "tempo" -> {
+                val lastEdit = lastLocalEditMs["song:tempo"] ?: 0L
+                if ((System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
+                    _state.update { it.copy(tempo = json.optDouble("tempo", it.tempo.toDouble()).toFloat()) }
+                }
+            }
+            "notice" -> {
+                val msg = json.optString("message").takeIf { it.isNotBlank() }
+                if (msg != null) _state.update { it.copy(noticeText = msg) }
+            }
         }
     }
 
@@ -330,6 +481,8 @@ class BridgeClient {
                     colorHex = t.optString("color", "#D946EF"),
                     volume = t.optDouble("volume", 0.85).toFloat(),
                     pan = t.optDouble("pan", 0.0).toFloat(),
+                    sendA = t.optDouble("send_a", 0.0).toFloat(),
+                    sendB = t.optDouble("send_b", 0.0).toFloat(),
                     mute = t.optBoolean("mute", false),
                     solo = t.optBoolean("solo", false),
                     arm = t.optBoolean("arm", false),
@@ -367,7 +520,9 @@ class BridgeClient {
                 ?: 0
             cur.copy(
                 isPlaying = data.optBoolean("is_playing"),
-                tempo = data.optDouble("tempo", 120.0).toFloat(),
+                tempo = data.optDouble("tempo", cur.tempo.toDouble()).toFloat(),
+                masterVolume = data.optDouble("master_volume", cur.masterVolume.toDouble()).toFloat(),
+                cueVolume = data.optDouble("cue_volume", cur.cueVolume.toDouble()).toFloat(),
                 tracks = tracks,
                 selectedTrackIndex = safeTrackIdx,
                 selectedDeviceIndex = safeDevIdx,
@@ -389,6 +544,14 @@ class BridgeClient {
                     "pan" -> {
                         val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.pan
                         track.copy(pan = v.coerceIn(-1f, 1f))
+                    }
+                    "send_a" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.sendA
+                        track.copy(sendA = v.coerceIn(0f, 1f))
+                    }
+                    "send_b" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: track.sendB
+                        track.copy(sendB = v.coerceIn(0f, 1f))
                     }
                     "mute" -> track.copy(mute = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.mute))
                     "solo" -> track.copy(solo = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.solo))

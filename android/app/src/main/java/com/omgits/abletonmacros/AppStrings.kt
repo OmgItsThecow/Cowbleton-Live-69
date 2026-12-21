@@ -66,6 +66,15 @@ data class AppStrings(
     val xyPad: String,
     val on: String,
     val off: String,
+    // Tempo & master
+    val tempoTitle: String,
+    val tapTempo: String,
+    val done: String,
+    val masterTitle: String,
+    val cueLabel: String,
+    val sendALabel: String,
+    val sendBLabel: String,
+    val reconnecting: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -116,6 +125,14 @@ val EnglishStrings = AppStrings(
     xyPad = "XY Pad",
     on = "ON",
     off = "OFF",
+    tempoTitle = "Tempo",
+    tapTempo = "TAP TEMPO",
+    done = "Done",
+    masterTitle = "MASTER",
+    cueLabel = "CUE",
+    sendALabel = "SND A",
+    sendBLabel = "SND B",
+    reconnecting = "Reconnecting...",
 )
 
 val SpanishStrings = AppStrings(
@@ -166,6 +183,14 @@ val SpanishStrings = AppStrings(
     xyPad = "XY Pad",
     on = "ON",
     off = "OFF",
+    tempoTitle = "Tempo",
+    tapTempo = "TAP TEMPO",
+    done = "Listo",
+    masterTitle = "MASTER",
+    cueLabel = "CUE",
+    sendALabel = "SND A",
+    sendBLabel = "SND B",
+    reconnecting = "Reconectando...",
 )
 
 fun stringsFor(language: AppLanguage?): AppStrings =

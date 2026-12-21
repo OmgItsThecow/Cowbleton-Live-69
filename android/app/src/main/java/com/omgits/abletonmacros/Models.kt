@@ -37,6 +37,8 @@ data class AbletonTrack(
     val colorHex: String,
     val volume: Float = 0.85f,
     val pan: Float = 0f,
+    val sendA: Float = 0f,
+    val sendB: Float = 0f,
     val mute: Boolean = false,
     val solo: Boolean = false,
     val arm: Boolean = false,
@@ -52,12 +54,16 @@ data class DiscoveredBridge(
 
 data class BridgeState(
     val connected: Boolean = false,
+    val reconnecting: Boolean = false,
     val isPlaying: Boolean = false,
     val tempo: Float = 120f,
+    val masterVolume: Float = 0.85f,
+    val cueVolume: Float = 0.85f,
     val tracks: List<AbletonTrack> = emptyList(),
     val scenes: List<AbletonScene> = emptyList(),
     val availableDevices: List<AvailableDevice> = emptyList(),
     val selectedTrackIndex: Int = 0,
     val selectedDeviceIndex: Int = 0,
     val statusText: String = "Desconectado",
+    val noticeText: String? = null,
 )

@@ -187,7 +187,7 @@ fun ClipsScreen(
                             contentPadding = PaddingValues(vertical = 4.dp),
                             modifier = Modifier.fillMaxWidth().height(34.dp),
                         ) {
-                            Text("■ Stop", color = AbletonColors.TextSecondary, fontSize = 11.sp)
+                            Text(strings.stopClip, color = AbletonColors.TextSecondary, fontSize = 11.sp)
                         }
                     }
                 }

@@ -220,6 +220,8 @@ def build_empty_state() -> Dict[str, Any]:
     return {
         "is_playing": False,
         "tempo": 120.0,
+        "master_volume": 0.85,
+        "cue_volume": 0.85,
         "selected_track": 0,
         "selected_device": 0,
         "scenes": [],
@@ -282,15 +284,22 @@ class AbletonBridge:
         dispatcher.map("/live/scene/get/name", self._on_osc_scene_name)
         dispatcher.map("/live/track/get/name", self._on_osc_track_name)
         dispatcher.map("/live/track/get/color", self._on_osc_track_color)
+        dispatcher.map("/live/track/get/has_midi_input", self._on_osc_track_has_midi)
         dispatcher.map("/live/track/get/volume", self._on_osc_track_volume)
         dispatcher.map("/live/track/get/panning", self._on_osc_track_pan)
         dispatcher.map("/live/track/get/mute", self._on_osc_track_mute)
         dispatcher.map("/live/track/get/solo", self._on_osc_track_solo)
         dispatcher.map("/live/track/get/arm", self._on_osc_track_arm)
+        dispatcher.map("/live/track/get/send", self._on_osc_track_send)
+        dispatcher.map("/live/track/get/playing_slot_index", self._on_osc_playing_slot)
+        dispatcher.map("/live/track/get/fired_slot_index", self._on_osc_fired_slot)
         dispatcher.map("/live/track/get/clips/name", self._on_osc_clips_name)
         dispatcher.map("/live/track/get/devices/name", self._on_osc_device_names)
         dispatcher.map("/live/device/get/parameters/name", self._on_osc_param_names)
         dispatcher.map("/live/device/get/parameters/value", self._on_osc_param_values)
+
+        self._listened_tracks: Set[int] = set()
+        self._song_listeners_started = False
 
         loop = asyncio.get_running_loop()
         server = AsyncIOOSCUDPServer((ABLETON_OSC_HOST, ABLETON_OSC_RECV_PORT), dispatcher, loop)
@@ -301,6 +310,10 @@ class AbletonBridge:
     def request_full_sync(self):
         if self.mock or not self.osc_client:
             return
+        if not getattr(self, "_song_listeners_started", False):
+            self.osc_client.send_message("/live/song/start_listen/tempo", [])
+            self.osc_client.send_message("/live/song/start_listen/is_playing", [])
+            self._song_listeners_started = True
         self.osc_client.send_message("/live/song/get/tempo", [])
         self.osc_client.send_message("/live/song/get/is_playing", [])
         self.osc_client.send_message("/live/song/get/num_tracks", [])
@@ -317,6 +330,8 @@ class AbletonBridge:
                 "color": "#9B6BFF",
                 "volume": 0.85,
                 "pan": 0.0,
+                "send_a": 0.0,
+                "send_b": 0.0,
                 "mute": False,
                 "solo": False,
                 "arm": False,
@@ -354,17 +369,28 @@ class AbletonBridge:
         num_tracks = max(0, int(args[0]))
         if len(self.state["tracks"]) > num_tracks:
             self.state["tracks"] = self.state["tracks"][:num_tracks]
+        listened = getattr(self, "_listened_tracks", set())
         for i in range(num_tracks):
             self._ensure_track(i)
             self.osc_client.send_message("/live/track/get/name", [i])
             self.osc_client.send_message("/live/track/get/color", [i])
+            self.osc_client.send_message("/live/track/get/has_midi_input", [i])
             self.osc_client.send_message("/live/track/get/volume", [i])
             self.osc_client.send_message("/live/track/get/panning", [i])
             self.osc_client.send_message("/live/track/get/mute", [i])
             self.osc_client.send_message("/live/track/get/solo", [i])
             self.osc_client.send_message("/live/track/get/arm", [i])
+            self.osc_client.send_message("/live/track/get/send", [i, 0])
+            self.osc_client.send_message("/live/track/get/send", [i, 1])
             self.osc_client.send_message("/live/track/get/clips/name", [i])
+            self.osc_client.send_message("/live/track/get/playing_slot_index", [i])
+            self.osc_client.send_message("/live/track/get/fired_slot_index", [i])
             self.osc_client.send_message("/live/track/get/devices/name", [i])
+            if i not in listened:
+                self.osc_client.send_message("/live/track/start_listen/playing_slot_index", [i])
+                self.osc_client.send_message("/live/track/start_listen/fired_slot_index", [i])
+                listened.add(i)
+        self._listened_tracks = listened
         asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
 
     def _on_osc_track_name(self, address, *args):
@@ -372,6 +398,52 @@ class AbletonBridge:
             return
         track = self._ensure_track(int(args[0]))
         track["name"] = str(args[1])
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_track_has_midi(self, address, *args):
+        if len(args) < 2:
+            return
+        track = self._ensure_track(int(args[0]))
+        track["type"] = "midi" if bool(args[1]) else "audio"
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_track_send(self, address, *args):
+        if len(args) < 3:
+            return
+        track_idx, send_idx, val = int(args[0]), int(args[1]), float(args[2])
+        track = self._ensure_track(track_idx)
+        field = "send_a" if send_idx == 0 else "send_b" if send_idx == 1 else None
+        if field is None:
+            return
+        track[field] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": field, "value": val}))
+
+    def _on_osc_playing_slot(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, slot_idx = int(args[0]), int(args[1])
+        track = self._ensure_track(track_idx)
+        for clip in track.get("clips", []):
+            if clip["state"] == "empty":
+                continue
+            if clip["slot"] == slot_idx:
+                clip["state"] = "playing"
+            elif clip["state"] == "playing":
+                clip["state"] = "stopped"
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_fired_slot(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, slot_idx = int(args[0]), int(args[1])
+        track = self._ensure_track(track_idx)
+        for clip in track.get("clips", []):
+            if clip["state"] == "empty":
+                continue
+            if slot_idx >= 0 and clip["slot"] == slot_idx:
+                clip["state"] = "triggered"
+            elif clip["state"] == "triggered":
+                clip["state"] = "stopped"
         asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
 
     def _on_osc_track_color(self, address, *args):
@@ -613,12 +685,40 @@ class AbletonBridge:
             await self.broadcast({"type": "transport", "is_playing": self.state["is_playing"]})
             return
 
+        if cmd == "set_tempo":
+            bpm = max(20.0, min(999.0, float(data.get("tempo", 120.0))))
+            self.state["tempo"] = bpm
+            if not self.mock and self.osc_client:
+                self.osc_client.send_message("/live/song/set/tempo", [bpm])
+            await self.broadcast({"type": "tempo", "tempo": bpm})
+            return
+
+        if cmd == "tap_tempo":
+            if not self.mock and self.osc_client:
+                self.osc_client.send_message("/live/song/tap_tempo", [])
+                self.osc_client.send_message("/live/song/get/tempo", [])
+            return
+
+        if cmd == "set_master":
+            field = str(data.get("field", ""))
+            value = max(0.0, min(1.0, float(data.get("value", 0.85))))
+            if field == "volume":
+                self.state["master_volume"] = value
+                if not self.mock and self.osc_client:
+                    self.osc_client.send_message("/live/master/set/volume", [value])
+            elif field == "cue":
+                self.state["cue_volume"] = value
+                if not self.mock and self.osc_client:
+                    self.osc_client.send_message("/live/song/set/cue_volume", [value])
+            await self.broadcast({"type": "master_updated", "field": field, "value": value})
+            return
+
         if cmd == "create_track":
             track_type = data.get("track_type", "midi")
             new_index = len(self.state["tracks"])
             default_name = f"{'MIDI' if track_type == 'midi' else 'Audio'} {new_index + 1}"
             name = (data.get("name") or default_name).strip() or default_name
-            color = "#00BCD4" if track_type == "midi" else "#4CAF50"
+            color = "#22D3EE" if track_type == "midi" else "#10E8A8"
 
             if not self.mock and self.osc_client:
                 osc_addr = "/live/song/create_midi_track" if track_type == "midi" else "/live/song/create_audio_track"
@@ -632,9 +732,12 @@ class AbletonBridge:
                 "color": color,
                 "volume": 0.85,
                 "pan": 0.0,
+                "send_a": 0.0,
+                "send_b": 0.0,
                 "mute": False,
                 "solo": False,
                 "arm": False,
+                "clips": [],
                 "devices": [],
             })
             await self.broadcast({"type": "state", "data": self.state})
@@ -650,6 +753,10 @@ class AbletonBridge:
                     self.osc_client.send_message("/live/track/set/volume", [track_idx, float(value)])
                 elif field == "pan":
                     self.osc_client.send_message("/live/track/set/panning", [track_idx, float(value)])
+                elif field == "send_a":
+                    self.osc_client.send_message("/live/track/set/send", [track_idx, 0, max(0.0, min(1.0, float(value)))])
+                elif field == "send_b":
+                    self.osc_client.send_message("/live/track/set/send", [track_idx, 1, max(0.0, min(1.0, float(value)))])
                 elif field == "mute":
                     self.osc_client.send_message("/live/track/set/mute", [track_idx, int(bool(value))])
                 elif field == "solo":
@@ -659,7 +766,7 @@ class AbletonBridge:
 
             try:
                 track = self.state["tracks"][track_idx]
-                if field in ("volume", "pan"):
+                if field in ("volume", "pan", "send_a", "send_b"):
                     track[field] = float(value)
                 elif field in ("mute", "solo", "arm"):
                     track[field] = bool(value)
@@ -677,6 +784,12 @@ class AbletonBridge:
         if cmd == "load_device":
             track_idx = int(data["track"])
             name = str(data["name"])
+            if not self.mock:
+                await ws.send(json.dumps({
+                    "type": "notice",
+                    "message": f"Stock AbletonOSC cannot insert '{name}' automatically — load it in Ableton and tap Sync.",
+                }))
+                return
             try:
                 track = self.state["tracks"][track_idx]
                 dev_index = len(track["devices"])

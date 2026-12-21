@@ -1,8 +1,11 @@
 package com.omgits.abletonmacros
 
+import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,11 +44,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -86,7 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        bridgeClient.disconnect()
+        bridgeClient.shutdown()
         super.onDestroy()
     }
 }
@@ -96,8 +104,25 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     val state by client.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 640
     val haptics = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("cowbleton_prefs", Context.MODE_PRIVATE) }
+
+    // Keep screen awake while connected or reconnecting during a live session
+    val keepAwake = state.connected || state.reconnecting
+    DisposableEffect(context, keepAwake) {
+        val window = (context as? Activity)?.window
+        if (keepAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     var selectedLanguage by remember {
         mutableStateOf(AppLanguage.fromCode(prefs.getString("app_language", null)))
     }
@@ -151,6 +176,83 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 }
             },
             confirmButton = {},
+        )
+    }
+
+    var showTempoDialog by remember { mutableStateOf(false) }
+    if (showTempoDialog && (state.connected || state.reconnecting)) {
+        AlertDialog(
+            onDismissRequest = { showTempoDialog = false },
+            containerColor = AbletonColors.Surface,
+            titleContentColor = AbletonColors.TextPrimary,
+            textContentColor = AbletonColors.TextSecondary,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(strings.tempoTitle, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "${state.tempo.roundToInt()} BPM",
+                        color = AbletonColors.AccentSoft,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Slider(
+                        value = state.tempo.coerceIn(60f, 200f),
+                        onValueChange = { client.setTempo(it, force = false) },
+                        onValueChangeFinished = { client.setTempo(state.tempo, force = true) },
+                        valueRange = 60f..200f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AbletonColors.AccentSoft,
+                            activeTrackColor = AbletonColors.Amber,
+                            inactiveTrackColor = AbletonColors.SurfaceHeader,
+                        ),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(-5f to "-5", -1f to "-1", 1f to "+1", 5f to "+5").forEach { (delta, label) ->
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    client.setTempo((state.tempo + delta).roundToInt().toFloat(), force = true)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(label, color = AbletonColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            client.tapTempo()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.Amber),
+                        contentPadding = PaddingValues(vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(strings.tapTempo, color = Color.White, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTempoDialog = false }) {
+                    Text(strings.done, color = AbletonColors.AccentSoft, fontWeight = FontWeight.SemiBold)
+                }
+            },
         )
     }
 
@@ -249,13 +351,34 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     var manualHost by remember { mutableStateOf(prefs.getString("last_host", "192.168.1.100") ?: "192.168.1.100") }
     var discovered by remember { mutableStateOf<List<DiscoveredBridge>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
-    var showXyPad by remember { mutableStateOf(false) }
+    var showXyPad by remember { mutableStateOf(prefs.getBoolean("last_xy_pad", false)) }
     var xParamIdx by remember { mutableStateOf(0) }
     var yParamIdx by remember { mutableStateOf(1) }
     var expandXMenu by remember { mutableStateOf(false) }
     var expandYMenu by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf(3) } // 3=Clips, 1=Mixer, 0=Macros, 2=FX
+    var activeTab by remember { mutableStateOf(prefs.getInt("last_tab", 3)) } // 3=Clips, 1=Mixer, 0=Macros, 2=FX
     var selectedCategory by remember { mutableStateOf("Todos") }
+
+    // Restore last selected track/device once on launch
+    LaunchedEffect(Unit) {
+        val lastTrack = prefs.getInt("last_track", 0)
+        val lastDevice = prefs.getInt("last_device", 0)
+        client.restoreSelection(lastTrack, lastDevice)
+    }
+
+    // Persist tab, track, device, and XY mode
+    LaunchedEffect(activeTab) {
+        prefs.edit().putInt("last_tab", activeTab).apply()
+    }
+    LaunchedEffect(showXyPad) {
+        prefs.edit().putBoolean("last_xy_pad", showXyPad).apply()
+    }
+    LaunchedEffect(state.selectedTrackIndex, state.selectedDeviceIndex) {
+        prefs.edit()
+            .putInt("last_track", state.selectedTrackIndex)
+            .putInt("last_device", state.selectedDeviceIndex)
+            .apply()
+    }
 
     fun connectAndRemember(host: String, port: Int = 8765) {
         val clean = host.trim()
@@ -265,6 +388,8 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             client.connect(clean, port)
         }
     }
+
+    val isInSession = state.connected || state.reconnecting
 
     Column(
         modifier = Modifier
@@ -294,7 +419,13 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (state.connected) AbletonColors.Green else AbletonColors.TextMuted)
+                            .background(
+                                when {
+                                    state.connected -> AbletonColors.Green
+                                    state.reconnecting -> AbletonColors.Violet
+                                    else -> AbletonColors.TextMuted
+                                }
+                            )
                     )
                     Text(
                         text = "Cowbleton Live 69",
@@ -311,20 +442,29 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = state.statusText,
-                        color = AbletonColors.TextSecondary,
+                        text = if (state.reconnecting) strings.reconnecting else state.statusText,
+                        color = if (state.reconnecting) AbletonColors.Violet else AbletonColors.TextSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (state.connected) {
-                        Text(
-                            text = "${state.tempo.roundToInt()} BPM",
-                            color = AbletonColors.AccentSoft,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    if (isInSession) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AbletonColors.AccentDim)
+                                .border(1.dp, AbletonColors.Violet.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                .clickable { showTempoDialog = true }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "${state.tempo.roundToInt()} BPM",
+                                color = AbletonColors.AccentSoft,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -350,7 +490,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     )
                 }
 
-                if (state.connected) {
+                if (isInSession) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -385,9 +525,39 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        // Optional notice banner (e.g., stock AbletonOSC browser load limitation)
+        state.noticeText?.let { notice ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AbletonColors.AccentDim)
+                    .border(1.dp, AbletonColors.Violet.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = notice,
+                    color = AbletonColors.TextPrimary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "✕",
+                    color = AbletonColors.AccentSoft,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { client.clearNotice() },
+                )
+            }
+        }
 
-        if (!state.connected) {
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (!isInSession) {
             // Connection & Auto-Discovery Studio Card
             Column(
                 modifier = Modifier
@@ -493,8 +663,23 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 }
             }
         } else {
+            val activeDeviceParams = state.tracks
+                .firstOrNull { it.index == state.selectedTrackIndex }
+                ?.devices?.firstOrNull { it.index == state.selectedDeviceIndex }
+                ?.params.orEmpty()
+            LaunchedEffect(state.selectedTrackIndex, state.selectedDeviceIndex, activeDeviceParams.size) {
+                if (activeDeviceParams.isNotEmpty()) {
+                    if (xParamIdx >= activeDeviceParams.size) xParamIdx = 0
+                    if (yParamIdx >= activeDeviceParams.size) yParamIdx = if (activeDeviceParams.size > 1) 1 else 0
+                }
+            }
+
             // Segmented Top Navigation Bar
-            val tabs = listOf(3 to strings.tabClips, 1 to strings.tabMixer, 0 to strings.tabMacros, 2 to strings.tabFx)
+            val tabs = if (isLandscape) {
+                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 2 to strings.tabFx)
+            } else {
+                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 0 to strings.tabMacros, 2 to strings.tabFx)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -505,7 +690,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 tabs.forEach { (tabId, label) ->
-                    val selected = activeTab == tabId
+                    val selected = activeTab == tabId || (isLandscape && activeTab == 0 && tabId == 3)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -528,307 +713,406 @@ fun AbletonMacrosScreen(client: BridgeClient) {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            val activeDeviceParams = state.tracks
-                .firstOrNull { it.index == state.selectedTrackIndex }
-                ?.devices?.firstOrNull { it.index == state.selectedDeviceIndex }
-                ?.params.orEmpty()
-            LaunchedEffect(state.selectedTrackIndex, state.selectedDeviceIndex, activeDeviceParams.size) {
-                if (activeDeviceParams.isNotEmpty()) {
-                    if (xParamIdx >= activeDeviceParams.size) xParamIdx = 0
-                    if (yParamIdx >= activeDeviceParams.size) yParamIdx = if (activeDeviceParams.size > 1) 1 else 0
-                }
-            }
-
-            if (activeTab == 3) {
-                ClipsScreen(
-                    tracks = state.tracks,
-                    scenes = state.scenes,
+            val macrosPanel: @Composable () -> Unit = {
+                MacrosPanel(
+                    state = state,
                     strings = strings,
-                    onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
-                    onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
-                    onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
-                    onRefresh = { client.requestSync() },
+                    showXyPad = showXyPad,
+                    onShowXyPadChange = { showXyPad = it },
+                    xParamIdx = xParamIdx,
+                    yParamIdx = yParamIdx,
+                    onXParamChange = { xParamIdx = it },
+                    onYParamChange = { yParamIdx = it },
+                    expandXMenu = expandXMenu,
+                    expandYMenu = expandYMenu,
+                    onExpandXChange = { expandXMenu = it },
+                    onExpandYChange = { expandYMenu = it },
+                    client = client,
                 )
-                return@Column
             }
 
-            if (activeTab == 1) {
-                MixerScreen(
-                    tracks = state.tracks,
-                    selectedTrackIndex = state.selectedTrackIndex,
-                    strings = strings,
-                    onSelectTrack = { idx ->
-                        client.selectTrack(idx)
-                        activeTab = 0
-                    },
-                    onCreateTrack = { type -> client.createTrack(type) },
-                    onSetMixer = { trackIdx, field, value, force ->
-                        client.setMixer(trackIdx, field, value, force)
-                    },
-                )
-                return@Column
-            }
-
-            if (activeTab == 2) {
-                val categories = listOf(
-                    "Todos" to strings.catAll,
-                    "FX" to strings.catFx,
-                    "Instrumento" to strings.catInstrument,
-                    "Plugin" to strings.catPlugin,
-                )
-                val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
-                Text(
-                    text = "${strings.addToTrack}: ${currentTrack?.name ?: strings.noTrackSelected}",
-                    color = AbletonColors.AccentSoft,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+            if (isLandscape) {
+                // Split-screen tablet / landscape layout: Clips or Mixer on left, Macros pinned on right
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    categories.forEach { (catKey, catLabel) ->
-                        PillChip(
-                            label = catLabel,
-                            selected = selectedCategory == catKey,
-                            onClick = { selectedCategory = catKey },
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                val filtered = state.availableDevices.filter {
-                    selectedCategory == "Todos" || it.category == selectedCategory
-                }
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 148.dp),
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(filtered, key = { "${it.category}:${it.name}" }) { dev ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(AbletonColors.Surface)
-                                .border(1.dp, AbletonColors.Border, RoundedCornerShape(12.dp))
-                                .clickable {
-                                    if (currentTrack != null) {
-                                        client.loadDevice(currentTrack.index, dev.name, dev.category)
-                                        activeTab = 0
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = dev.name,
-                                color = AbletonColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    Box(modifier = Modifier.weight(1.15f).fillMaxHeight()) {
+                        when (activeTab) {
+                            1 -> MixerScreen(
+                                tracks = state.tracks,
+                                selectedTrackIndex = state.selectedTrackIndex,
+                                masterVolume = state.masterVolume,
+                                cueVolume = state.cueVolume,
+                                strings = strings,
+                                onSelectTrack = { idx -> client.selectTrack(idx) },
+                                onCreateTrack = { type -> client.createTrack(type) },
+                                onSetMixer = { trackIdx, field, value, force ->
+                                    client.setMixer(trackIdx, field, value, force)
+                                },
+                                onSetMaster = { field, value, force ->
+                                    client.setMaster(field, value, force)
+                                },
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(dev.category, color = AbletonColors.TextMuted, fontSize = 10.sp)
+                            2 -> FxBrowserPanel(
+                                state = state,
+                                strings = strings,
+                                selectedCategory = selectedCategory,
+                                onSelectCategory = { selectedCategory = it },
+                                onLoadDevice = { trackIdx, name, cat ->
+                                    client.loadDevice(trackIdx, name, cat)
+                                },
+                            )
+                            else -> ClipsScreen(
+                                tracks = state.tracks,
+                                scenes = state.scenes,
+                                strings = strings,
+                                onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
+                                onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
+                                onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
+                                onRefresh = { client.requestSync() },
+                            )
                         }
                     }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AbletonColors.SurfaceRecessed.copy(alpha = 0.5f))
+                            .border(1.dp, AbletonColors.Border, RoundedCornerShape(14.dp))
+                            .padding(10.dp),
+                    ) {
+                        macrosPanel()
+                    }
                 }
-                return@Column
+            } else {
+                when (activeTab) {
+                    3 -> ClipsScreen(
+                        tracks = state.tracks,
+                        scenes = state.scenes,
+                        strings = strings,
+                        onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
+                        onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
+                        onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
+                        onRefresh = { client.requestSync() },
+                    )
+                    1 -> MixerScreen(
+                        tracks = state.tracks,
+                        selectedTrackIndex = state.selectedTrackIndex,
+                        masterVolume = state.masterVolume,
+                        cueVolume = state.cueVolume,
+                        strings = strings,
+                        onSelectTrack = { idx ->
+                            client.selectTrack(idx)
+                            activeTab = 0
+                        },
+                        onCreateTrack = { type -> client.createTrack(type) },
+                        onSetMixer = { trackIdx, field, value, force ->
+                            client.setMixer(trackIdx, field, value, force)
+                        },
+                        onSetMaster = { field, value, force ->
+                            client.setMaster(field, value, force)
+                        },
+                    )
+                    2 -> FxBrowserPanel(
+                        state = state,
+                        strings = strings,
+                        selectedCategory = selectedCategory,
+                        onSelectCategory = { selectedCategory = it },
+                        onLoadDevice = { trackIdx, name, cat ->
+                            client.loadDevice(trackIdx, name, cat)
+                            activeTab = 0
+                        },
+                    )
+                    else -> macrosPanel()
+                }
             }
+        }
+    }
+}
 
-            // Track selector (Macros view)
+@Composable
+private fun FxBrowserPanel(
+    state: BridgeState,
+    strings: AppStrings,
+    selectedCategory: String,
+    onSelectCategory: (String) -> Unit,
+    onLoadDevice: (Int, String, String) -> Unit,
+) {
+    val categories = listOf(
+        "Todos" to strings.catAll,
+        "FX" to strings.catFx,
+        "Instrumento" to strings.catInstrument,
+        "Plugin" to strings.catPlugin,
+    )
+    val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "${strings.addToTrack}: ${currentTrack?.name ?: strings.noTrackSelected}",
+            color = AbletonColors.AccentSoft,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            categories.forEach { (catKey, catLabel) ->
+                PillChip(
+                    label = catLabel,
+                    selected = selectedCategory == catKey,
+                    onClick = { onSelectCategory(catKey) },
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        val filtered = state.availableDevices.filter {
+            selectedCategory == "Todos" || it.category == selectedCategory
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 148.dp),
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(filtered, key = { "${it.category}:${it.name}" }) { dev ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AbletonColors.Surface)
+                        .border(1.dp, AbletonColors.Border, RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (currentTrack != null) {
+                                onLoadDevice(currentTrack.index, dev.name, dev.category)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = dev.name,
+                        color = AbletonColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(dev.category, color = AbletonColors.TextMuted, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MacrosPanel(
+    state: BridgeState,
+    strings: AppStrings,
+    showXyPad: Boolean,
+    onShowXyPadChange: (Boolean) -> Unit,
+    xParamIdx: Int,
+    yParamIdx: Int,
+    onXParamChange: (Int) -> Unit,
+    onYParamChange: (Int) -> Unit,
+    expandXMenu: Boolean,
+    expandYMenu: Boolean,
+    onExpandXChange: (Boolean) -> Unit,
+    onExpandYChange: (Boolean) -> Unit,
+    client: BridgeClient,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Track selector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.tracks.forEach { track ->
+                PillChip(
+                    label = track.name,
+                    selected = track.index == state.selectedTrackIndex,
+                    onClick = { client.selectTrack(track.index) },
+                )
+            }
+        }
+
+        val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
+        val currentDevice = currentTrack?.devices?.firstOrNull { it.index == state.selectedDeviceIndex }
+
+        if (currentTrack != null && currentTrack.devices.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.tracks.forEach { track ->
+                currentTrack.devices.forEach { dev ->
                     PillChip(
-                        label = track.name,
-                        selected = track.index == state.selectedTrackIndex,
-                        onClick = { client.selectTrack(track.index) },
+                        label = dev.name,
+                        selected = dev.index == state.selectedDeviceIndex,
+                        selectedColor = AbletonColors.Violet,
+                        onClick = { client.selectDevice(dev.index) },
                     )
                 }
             }
+        }
 
-            val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
-            val currentDevice = currentTrack?.devices?.firstOrNull { it.index == state.selectedDeviceIndex }
+        Spacer(modifier = Modifier.height(8.dp))
 
-            if (currentTrack != null && currentTrack.devices.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AbletonColors.SurfaceRecessed)
+                    .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                MiniSegment(strings.knobs, !showXyPad) { onShowXyPadChange(false) }
+                MiniSegment(strings.xyPad, showXyPad) { onShowXyPadChange(true) }
+            }
+
+            if (currentTrack != null && currentDevice != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (currentDevice.enabled) strings.on else strings.off,
+                        color = if (currentDevice.enabled) AbletonColors.Green else AbletonColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Switch(
+                        checked = currentDevice.enabled,
+                        onCheckedChange = { enabled ->
+                            client.toggleDevice(currentTrack.index, currentDevice.index, enabled)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = AbletonColors.Amber,
+                            uncheckedThumbColor = AbletonColors.TextSecondary,
+                            uncheckedTrackColor = AbletonColors.SurfaceHeader,
+                            uncheckedBorderColor = AbletonColors.Border,
+                        ),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (currentTrack != null && currentDevice != null) {
+            val params = currentDevice.params
+            if (showXyPad && params.size >= 2) {
+                val safeX = params.getOrNull(xParamIdx) ?: params[0]
+                val safeY = params.getOrNull(yParamIdx) ?: params[1]
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    currentTrack.devices.forEach { dev ->
-                        PillChip(
-                            label = dev.name,
-                            selected = dev.index == state.selectedDeviceIndex,
-                            selectedColor = AbletonColors.Violet,
-                            onClick = { client.selectDevice(dev.index) },
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // View mode switcher (Knobs vs XY Pad) + active device ON/OFF toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AbletonColors.SurfaceRecessed)
-                        .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    MiniSegment("Knobs", !showXyPad) { showXyPad = false }
-                    MiniSegment("XY Pad", showXyPad) { showXyPad = true }
-                }
-
-                if (currentTrack != null && currentDevice != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (currentDevice.enabled) "ON" else "OFF",
-                            color = if (currentDevice.enabled) AbletonColors.Green else AbletonColors.TextMuted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Switch(
-                            checked = currentDevice.enabled,
-                            onCheckedChange = { enabled ->
-                                client.toggleDevice(currentTrack.index, currentDevice.index, enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = AbletonColors.Amber,
-                                uncheckedThumbColor = AbletonColors.TextSecondary,
-                                uncheckedTrackColor = AbletonColors.SurfaceHeader,
-                                uncheckedBorderColor = AbletonColors.Border,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Macros / FX Knobs grid or XY Pad
-            if (currentTrack != null && currentDevice != null) {
-                val params = currentDevice.params
-                if (showXyPad && params.size >= 2) {
-                    val safeX = params.getOrNull(xParamIdx) ?: params[0]
-                    val safeY = params.getOrNull(yParamIdx) ?: params[1]
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            OutlinedButton(
-                                onClick = { expandXMenu = true },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    "X: ${safeX.name} ▾",
-                                    color = AbletonColors.AccentSoft,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            DropdownMenu(expanded = expandXMenu, onDismissRequest = { expandXMenu = false }) {
-                                params.forEachIndexed { idx, p ->
-                                    DropdownMenuItem(
-                                        text = { Text(p.name) },
-                                        onClick = {
-                                            xParamIdx = idx
-                                            expandXMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            OutlinedButton(
-                                onClick = { expandYMenu = true },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    "Y: ${safeY.name} ▾",
-                                    color = AbletonColors.Cyan,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            DropdownMenu(expanded = expandYMenu, onDismissRequest = { expandYMenu = false }) {
-                                params.forEachIndexed { idx, p ->
-                                    DropdownMenuItem(
-                                        text = { Text(p.name) },
-                                        onClick = {
-                                            yParamIdx = idx
-                                            expandYMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    XYPad(
-                        xLabel = safeX.name,
-                        yLabel = safeY.name,
-                        xValue = safeX.value,
-                        yValue = safeY.value,
-                        accentColor = if (currentDevice.enabled) AbletonColors.Amber else AbletonColors.TextMuted,
-                        onValuesChange = { nx, ny ->
-                            client.setParam(currentTrack.index, currentDevice.index, safeX.index, nx, force = false)
-                            client.setParam(currentTrack.index, currentDevice.index, safeY.index, ny, force = false)
-                        },
-                        onValuesChangeFinished = { nx, ny ->
-                            client.setParam(currentTrack.index, currentDevice.index, safeX.index, nx, force = true)
-                            client.setParam(currentTrack.index, currentDevice.index, safeY.index, ny, force = true)
-                        },
-                    )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 148.dp),
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(params, key = { it.index }) { param ->
-                            RotaryKnob(
-                                label = param.name,
-                                value = param.value,
-                                displayValue = param.display,
-                                accentColor = AbletonColors.Amber,
-                                enabled = currentDevice.enabled,
-                                onValueChange = { newVal ->
-                                    client.setParam(currentTrack.index, currentDevice.index, param.index, newVal, force = false)
-                                },
-                                onValueChangeFinished = { finalVal ->
-                                    client.setParam(currentTrack.index, currentDevice.index, param.index, finalVal, force = true)
-                                },
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { onExpandXChange(true) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "X: ${safeX.name} ▾",
+                                color = AbletonColors.AccentSoft,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        DropdownMenu(expanded = expandXMenu, onDismissRequest = { onExpandXChange(false) }) {
+                            params.forEachIndexed { idx, p ->
+                                DropdownMenuItem(
+                                    text = { Text(p.name) },
+                                    onClick = {
+                                        onXParamChange(idx)
+                                        onExpandXChange(false)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { onExpandYChange(true) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Y: ${safeY.name} ▾",
+                                color = AbletonColors.Cyan,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        DropdownMenu(expanded = expandYMenu, onDismissRequest = { onExpandYChange(false) }) {
+                            params.forEachIndexed { idx, p ->
+                                DropdownMenuItem(
+                                    text = { Text(p.name) },
+                                    onClick = {
+                                        onYParamChange(idx)
+                                        onExpandYChange(false)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                XYPad(
+                    xLabel = safeX.name,
+                    yLabel = safeY.name,
+                    xValue = safeX.value,
+                    yValue = safeY.value,
+                    accentColor = if (currentDevice.enabled) AbletonColors.Amber else AbletonColors.TextMuted,
+                    onValuesChange = { nx, ny ->
+                        client.setParam(currentTrack.index, currentDevice.index, safeX.index, nx, force = false)
+                        client.setParam(currentTrack.index, currentDevice.index, safeY.index, ny, force = false)
+                    },
+                    onValuesChangeFinished = { nx, ny ->
+                        client.setParam(currentTrack.index, currentDevice.index, safeX.index, nx, force = true)
+                        client.setParam(currentTrack.index, currentDevice.index, safeY.index, ny, force = true)
+                    },
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 136.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(params, key = { it.index }) { param ->
+                        RotaryKnob(
+                            label = param.name,
+                            value = param.value,
+                            displayValue = param.display,
+                            accentColor = AbletonColors.Amber,
+                            enabled = currentDevice.enabled,
+                            onValueChange = { newVal ->
+                                client.setParam(currentTrack.index, currentDevice.index, param.index, newVal, force = false)
+                            },
+                            onValueChangeFinished = { finalVal ->
+                                client.setParam(currentTrack.index, currentDevice.index, param.index, finalVal, force = true)
+                            },
+                        )
                     }
                 }
             }
