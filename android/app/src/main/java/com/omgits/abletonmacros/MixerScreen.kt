@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -198,29 +196,22 @@ fun MixerScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Pan
+                        // Pan mini knob (vertical drag avoids horizontal scroll conflict)
                         val panLabel = when {
                             track.pan < -0.05f -> "L ${(-track.pan * 50).toInt()}"
                             track.pan > 0.05f -> "R ${(track.pan * 50).toInt()}"
                             else -> "C"
                         }
-                        Text(
-                            text = "PAN $panLabel",
-                            color = AbletonColors.TextSecondary,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
+                        MiniKnob(
+                            label = "PAN $panLabel",
+                            value = ((track.pan + 1f) / 2f).coerceIn(0f, 1f),
+                            accentColor = AbletonColors.AccentSoft,
+                            defaultReset = 0.5f,
+                            onValueChange = { onSetMixer(track.index, "pan", it * 2f - 1f, false) },
+                            onValueChangeFinished = { onSetMixer(track.index, "pan", it * 2f - 1f, true) },
                         )
-                        Slider(
-                            value = track.pan,
-                            onValueChange = { onSetMixer(track.index, "pan", it, false) },
-                            onValueChangeFinished = { onSetMixer(track.index, "pan", track.pan, true) },
-                            valueRange = -1f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = AbletonColors.TextPrimary,
-                                activeTrackColor = AbletonColors.Violet,
-                                inactiveTrackColor = AbletonColors.SurfaceHeader,
-                            ),
-                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         // Vertical Volume Fader
                         Text(
@@ -234,7 +225,7 @@ fun MixerScreen(
                         VerticalFader(
                             value = track.volume,
                             accentColor = AbletonColors.Amber,
-                            heightDp = 152,
+                            heightDp = 168,
                             onValueChange = { onSetMixer(track.index, "volume", it, false) },
                             onValueChangeFinished = { onSetMixer(track.index, "volume", it, true) },
                         )
@@ -333,6 +324,7 @@ private fun MiniKnob(
     label: String,
     value: Float,
     accentColor: Color,
+    defaultReset: Float = 0f,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit,
 ) {
@@ -348,8 +340,8 @@ private fun MiniKnob(
                 detectTapGestures(
                     onDoubleTap = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        currentOnChange(0f)
-                        currentOnFinished(0f)
+                        currentOnChange(defaultReset)
+                        currentOnFinished(defaultReset)
                     },
                 )
             }

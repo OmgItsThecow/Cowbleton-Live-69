@@ -313,7 +313,8 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 val downloadRes = withContext(Dispatchers.IO) {
                                     AndroidAppUpdater.downloadApk(context, info) { downloaded, total ->
                                         if (total > 0L) {
-                                            updateProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                            val p = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                            scope.launch(Dispatchers.Main) { updateProgress = p }
                                         }
                                     }
                                 }
@@ -349,6 +350,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     }
 
     var manualHost by remember { mutableStateOf(prefs.getString("last_host", "192.168.1.100") ?: "192.168.1.100") }
+    var bridgePin by remember { mutableStateOf(prefs.getString("last_pin", "") ?: "") }
     var discovered by remember { mutableStateOf<List<DiscoveredBridge>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var showXyPad by remember { mutableStateOf(prefs.getBoolean("last_xy_pad", false)) }
@@ -366,26 +368,32 @@ fun AbletonMacrosScreen(client: BridgeClient) {
         client.restoreSelection(lastTrack, lastDevice)
     }
 
-    // Persist tab, track, device, and XY mode
+    // Persist tab, track, device, and XY mode (don't overwrite track/device while disconnected/empty)
     LaunchedEffect(activeTab) {
         prefs.edit().putInt("last_tab", activeTab).apply()
     }
     LaunchedEffect(showXyPad) {
         prefs.edit().putBoolean("last_xy_pad", showXyPad).apply()
     }
-    LaunchedEffect(state.selectedTrackIndex, state.selectedDeviceIndex) {
-        prefs.edit()
-            .putInt("last_track", state.selectedTrackIndex)
-            .putInt("last_device", state.selectedDeviceIndex)
-            .apply()
+    LaunchedEffect(state.tracks.isNotEmpty(), state.selectedTrackIndex, state.selectedDeviceIndex) {
+        if (state.tracks.isNotEmpty()) {
+            prefs.edit()
+                .putInt("last_track", state.selectedTrackIndex)
+                .putInt("last_device", state.selectedDeviceIndex)
+                .apply()
+        }
     }
 
     fun connectAndRemember(host: String, port: Int = 8765) {
         val clean = host.trim()
+        val cleanPin = bridgePin.trim()
         if (clean.isNotEmpty()) {
-            prefs.edit().putString("last_host", clean).apply()
+            prefs.edit()
+                .putString("last_host", clean)
+                .putString("last_pin", cleanPin)
+                .apply()
             manualHost = clean
-            client.connect(clean, port)
+            client.connect(clean, port, cleanPin)
         }
     }
 
@@ -621,7 +629,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                     .border(1.dp, AbletonColors.Violet.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
                             ) {
                                 Text(
-                                    "${bridge.name}  ·  ${bridge.host}:${bridge.port}",
+                                    "${if (bridge.pinRequired) "🔒 " else ""}${bridge.name}  ·  ${bridge.host}:${bridge.port}",
                                     color = AbletonColors.TextPrimary,
                                     fontSize = 13.sp,
                                 )
@@ -661,6 +669,23 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         Text(strings.connectBtn, color = AbletonColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                     }
                 }
+
+                OutlinedTextField(
+                    value = bridgePin,
+                    onValueChange = { bridgePin = it },
+                    label = { Text(strings.pinLabel, fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AbletonColors.Violet,
+                        unfocusedBorderColor = AbletonColors.Border,
+                        focusedLabelColor = AbletonColors.AccentSoft,
+                        unfocusedLabelColor = AbletonColors.TextMuted,
+                        focusedTextColor = AbletonColors.TextPrimary,
+                        unfocusedTextColor = AbletonColors.TextPrimary,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         } else {
             val activeDeviceParams = state.tracks

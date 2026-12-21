@@ -39,6 +39,8 @@ class BridgeClient {
     @Volatile
     private var lastPort: Int = 8765
     @Volatile
+    private var lastPin: String = ""
+    @Volatile
     private var reconnectAttempt: Int = 0
     @Volatile
     private var reconnectTask: ScheduledFuture<*>? = null
@@ -77,7 +79,8 @@ class BridgeClient {
                             val host = resp.address.hostAddress ?: continue
                             val port = json.optInt("ws_port", 8765)
                             val name = json.optString("name", host)
-                            found["$host:$port"] = DiscoveredBridge(name, host, port)
+                            val pinReq = json.optBoolean("pin_required", false)
+                            found["$host:$port"] = DiscoveredBridge(name, host, port, pinReq)
                         }
                     } catch (_: SocketTimeoutException) {
                         // continue until timeout
@@ -89,7 +92,7 @@ class BridgeClient {
             found.values.toList()
         }
 
-    fun connect(host: String, port: Int = 8765) {
+    fun connect(host: String, port: Int = 8765, pin: String = "") {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty()) return
         cancelReconnect()
@@ -97,15 +100,19 @@ class BridgeClient {
         reconnectAttempt = 0
         lastHost = cleanHost
         lastPort = port
-        openSocket(cleanHost, port, isRetry = false)
+        lastPin = pin.trim()
+        lastSentMs.clear()
+        lastLocalEditMs.clear()
+        openSocket(cleanHost, port, lastPin, isRetry = false)
     }
 
-    private fun openSocket(host: String, port: Int, isRetry: Boolean) {
+    private fun openSocket(host: String, port: Int, pin: String, isRetry: Boolean) {
         val prev = webSocket
         webSocket = null
         prev?.cancel()
 
-        val url = "ws://$host:$port"
+        val encodedPin = if (pin.isNotEmpty()) java.net.URLEncoder.encode(pin, "UTF-8") else ""
+        val url = if (encodedPin.isNotEmpty()) "ws://$host:$port?pin=$encodedPin" else "ws://$host:$port"
         _state.update {
             it.copy(
                 reconnecting = isRetry,
@@ -145,7 +152,7 @@ class BridgeClient {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (this@BridgeClient.webSocket !== webSocket) return
                 _state.update { it.copy(connected = false, statusText = "Desconectado") }
-                if (!userDisconnected) {
+                if (!userDisconnected && code != 4001) {
                     scheduleReconnect()
                 }
             }
@@ -157,6 +164,7 @@ class BridgeClient {
         if (userDisconnected) return
         val host = lastHost ?: return
         val port = lastPort
+        val pin = lastPin
         cancelReconnect()
         val delays = longArrayOf(1L, 2L, 4L, 8L, 15L)
         val delaySec = delays[reconnectAttempt.coerceAtMost(delays.lastIndex)]
@@ -169,7 +177,8 @@ class BridgeClient {
         }
         reconnectTask = reconnectExecutor.schedule({
             if (!userDisconnected) {
-                openSocket(host, port, isRetry = true)
+                lastLocalEditMs.clear()
+                openSocket(host, port, pin, isRetry = true)
             }
         }, delaySec, TimeUnit.SECONDS)
     }
@@ -421,37 +430,68 @@ class BridgeClient {
                 val msg = json.optString("message").takeIf { it.isNotBlank() }
                 if (msg != null) _state.update { it.copy(noticeText = msg) }
             }
+            "auth_error" -> {
+                val msg = json.optString("message", "Invalid or missing bridge PIN.")
+                userDisconnected = true
+                cancelReconnect()
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        reconnecting = false,
+                        statusText = msg,
+                        noticeText = msg,
+                    )
+                }
+            }
         }
+    }
+
+    private fun isRecentlyEdited(key: String, nowMs: Long): Boolean {
+        val lastEdit = lastLocalEditMs[key] ?: return false
+        return (nowMs - lastEdit) < echoSuppressMs
     }
 
     private fun parseFullState(data: JSONObject) {
         val tracksJson = data.optJSONArray("tracks") ?: return
+        val nowMs = System.currentTimeMillis()
+        val prevState = _state.value
+        val prevTracksByIdx = prevState.tracks.associateBy { it.index }
+
         val tracks = ArrayList<AbletonTrack>(tracksJson.length())
         for (i in 0 until tracksJson.length()) {
             val t = tracksJson.getJSONObject(i)
+            val tIdx = t.getInt("index")
+            val prevTrack = prevTracksByIdx[tIdx]
+            val prevDevsByIdx = prevTrack?.devices?.associateBy { it.index }.orEmpty()
+
             val devicesJson = t.optJSONArray("devices")
             val devices = ArrayList<AbletonDevice>(devicesJson?.length() ?: 0)
             if (devicesJson != null) {
                 for (j in 0 until devicesJson.length()) {
                     val d = devicesJson.getJSONObject(j)
+                    val dIdx = d.getInt("index")
+                    val prevParamsByIdx = prevDevsByIdx[dIdx]?.params?.associateBy { it.index }.orEmpty()
                     val paramsJson = d.optJSONArray("params")
                     val params = ArrayList<MacroParam>(paramsJson?.length() ?: 0)
                     if (paramsJson != null) {
                         for (k in 0 until paramsJson.length()) {
                             val p = paramsJson.getJSONObject(k)
+                            val pIdx = p.getInt("index")
+                            val prevParam = prevParamsByIdx[pIdx]
+                            val keepLocal = prevParam != null && isRecentlyEdited("$tIdx:$dIdx:$pIdx", nowMs)
                             params.add(
                                 MacroParam(
-                                    index = p.getInt("index"),
+                                    index = pIdx,
                                     name = p.getString("name"),
-                                    value = p.getDouble("value").toFloat(),
-                                    display = p.optString("display", ""),
+                                    value = if (keepLocal) prevParam!!.value else p.getDouble("value").toFloat(),
+                                    display = if (keepLocal) prevParam!!.display else p.optString("display", ""),
                                 )
                             )
                         }
                     }
                     devices.add(
                         AbletonDevice(
-                            index = d.getInt("index"),
+                            index = dIdx,
                             name = d.getString("name"),
                             enabled = d.optBoolean("enabled", true),
                             params = params,
@@ -473,16 +513,25 @@ class BridgeClient {
                     )
                 }
             }
+            val vol = if (prevTrack != null && isRecentlyEdited("mixer:$tIdx:volume", nowMs))
+                prevTrack.volume else t.optDouble("volume", 0.85).toFloat()
+            val pan = if (prevTrack != null && isRecentlyEdited("mixer:$tIdx:pan", nowMs))
+                prevTrack.pan else t.optDouble("pan", 0.0).toFloat()
+            val sendA = if (prevTrack != null && isRecentlyEdited("mixer:$tIdx:send_a", nowMs))
+                prevTrack.sendA else t.optDouble("send_a", 0.0).toFloat()
+            val sendB = if (prevTrack != null && isRecentlyEdited("mixer:$tIdx:send_b", nowMs))
+                prevTrack.sendB else t.optDouble("send_b", 0.0).toFloat()
+
             tracks.add(
                 AbletonTrack(
-                    index = t.getInt("index"),
+                    index = tIdx,
                     name = t.getString("name"),
                     type = t.optString("type", "midi"),
                     colorHex = t.optString("color", "#D946EF"),
-                    volume = t.optDouble("volume", 0.85).toFloat(),
-                    pan = t.optDouble("pan", 0.0).toFloat(),
-                    sendA = t.optDouble("send_a", 0.0).toFloat(),
-                    sendB = t.optDouble("send_b", 0.0).toFloat(),
+                    volume = vol,
+                    pan = pan,
+                    sendA = sendA,
+                    sendB = sendB,
                     mute = t.optBoolean("mute", false),
                     solo = t.optBoolean("solo", false),
                     arm = t.optBoolean("arm", false),
@@ -513,16 +562,33 @@ class BridgeClient {
             }
         }
         _state.update { cur ->
-            val safeTrackIdx = if (tracks.any { it.index == cur.selectedTrackIndex }) cur.selectedTrackIndex
-                else tracks.firstOrNull()?.index ?: 0
-            val safeDevIdx = tracks.firstOrNull { it.index == safeTrackIdx }?.devices
-                ?.let { devs -> if (devs.any { it.index == cur.selectedDeviceIndex }) cur.selectedDeviceIndex else devs.firstOrNull()?.index ?: 0 }
-                ?: 0
+            // Preserve restored selection when bridge sends an initial empty tracks snapshot
+            val safeTrackIdx = if (tracks.isEmpty()) {
+                cur.selectedTrackIndex
+            } else if (tracks.any { it.index == cur.selectedTrackIndex }) {
+                cur.selectedTrackIndex
+            } else {
+                tracks.first().index
+            }
+            val safeDevIdx = if (tracks.isEmpty()) {
+                cur.selectedDeviceIndex
+            } else {
+                tracks.firstOrNull { it.index == safeTrackIdx }?.devices
+                    ?.let { devs -> if (devs.any { it.index == cur.selectedDeviceIndex }) cur.selectedDeviceIndex else devs.firstOrNull()?.index ?: 0 }
+                    ?: cur.selectedDeviceIndex
+            }
+            val nextTempo = if (isRecentlyEdited("song:tempo", nowMs))
+                cur.tempo else data.optDouble("tempo", cur.tempo.toDouble()).toFloat()
+            val nextMaster = if (isRecentlyEdited("master:volume", nowMs))
+                cur.masterVolume else data.optDouble("master_volume", cur.masterVolume.toDouble()).toFloat()
+            val nextCue = if (isRecentlyEdited("master:cue", nowMs))
+                cur.cueVolume else data.optDouble("cue_volume", cur.cueVolume.toDouble()).toFloat()
+
             cur.copy(
                 isPlaying = data.optBoolean("is_playing"),
-                tempo = data.optDouble("tempo", cur.tempo.toDouble()).toFloat(),
-                masterVolume = data.optDouble("master_volume", cur.masterVolume.toDouble()).toFloat(),
-                cueVolume = data.optDouble("cue_volume", cur.cueVolume.toDouble()).toFloat(),
+                tempo = nextTempo,
+                masterVolume = nextMaster,
+                cueVolume = nextCue,
                 tracks = tracks,
                 selectedTrackIndex = safeTrackIdx,
                 selectedDeviceIndex = safeDevIdx,

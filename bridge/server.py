@@ -82,6 +82,8 @@ def build_mock_state() -> Dict[str, Any]:
     return {
         "is_playing": False,
         "tempo": 124.0,
+        "master_volume": 0.85,
+        "cue_volume": 0.80,
         "selected_track": 0,
         "selected_device": 0,
         "scenes": [
@@ -111,9 +113,11 @@ def build_mock_state() -> Dict[str, Any]:
                 "index": 0,
                 "name": "Lead Synth",
                 "type": "midi",
-                "color": "#FF9800",
+                "color": "#D946EF",
                 "volume": 0.80,
                 "pan": 0.0,
+                "send_a": 0.25,
+                "send_b": 0.15,
                 "mute": False,
                 "solo": False,
                 "arm": False,
@@ -156,9 +160,11 @@ def build_mock_state() -> Dict[str, Any]:
                 "index": 1,
                 "name": "Bass",
                 "type": "midi",
-                "color": "#00BCD4",
+                "color": "#22D3EE",
                 "volume": 0.85,
                 "pan": 0.0,
+                "send_a": 0.10,
+                "send_b": 0.0,
                 "mute": False,
                 "solo": False,
                 "arm": False,
@@ -186,9 +192,11 @@ def build_mock_state() -> Dict[str, Any]:
                 "index": 2,
                 "name": "Drums",
                 "type": "audio",
-                "color": "#4CAF50",
+                "color": "#10E8A8",
                 "volume": 0.90,
                 "pan": 0.0,
+                "send_a": 0.20,
+                "send_b": 0.30,
                 "mute": False,
                 "solo": False,
                 "arm": False,
@@ -243,12 +251,15 @@ def build_empty_state() -> Dict[str, Any]:
 
 
 class AbletonBridge:
-    def __init__(self, mock: bool = False, host_name: str = "Ableton-PC", ws_port: int = WS_PORT):
+    def __init__(self, mock: bool = False, host_name: str = "Ableton-PC", ws_port: int = WS_PORT, pin: str = ""):
         self.mock = mock
         self.host_name = host_name
         self.ws_port = ws_port
+        self.pin = pin.strip()
         self.clients: Set[WebSocketServerProtocol] = set()
         self.state: Dict[str, Any] = build_mock_state() if mock else build_empty_state()
+        self._state_broadcast_task = None
+        self._state_dirty = False
         installed = scan_installed_plugins()
         if installed:
             existing_names = {d["name"].lower() for d in self.state["available_devices"]}
@@ -268,6 +279,20 @@ class AbletonBridge:
                 log.warning("python-osc not installed. Falling back to --mock mode.")
                 self.mock = True
                 self.state = build_mock_state()
+
+    def schedule_state_broadcast(self, delay: float = 0.05):
+        """Coalesce bursts of OSC state replies into a single WebSocket snapshot."""
+        self._state_dirty = True
+        if self._state_broadcast_task is not None and not self._state_broadcast_task.done():
+            return
+
+        async def _flush():
+            await asyncio.sleep(delay)
+            if self._state_dirty:
+                self._state_dirty = False
+                await self.broadcast({"type": "state", "data": self.state})
+
+        self._state_broadcast_task = asyncio.create_task(_flush())
 
     async def start_osc_listener(self):
         if self.mock or not self.osc_client:
@@ -294,6 +319,7 @@ class AbletonBridge:
         dispatcher.map("/live/track/get/playing_slot_index", self._on_osc_playing_slot)
         dispatcher.map("/live/track/get/fired_slot_index", self._on_osc_fired_slot)
         dispatcher.map("/live/track/get/clips/name", self._on_osc_clips_name)
+        dispatcher.map("/live/clip_slot/get/has_clip", self._on_osc_clip_has_clip)
         dispatcher.map("/live/track/get/devices/name", self._on_osc_device_names)
         dispatcher.map("/live/device/get/parameters/name", self._on_osc_param_names)
         dispatcher.map("/live/device/get/parameters/value", self._on_osc_param_values)
@@ -350,7 +376,7 @@ class AbletonBridge:
         ]
         for i in range(num_scenes):
             self.osc_client.send_message("/live/scene/get/name", [i])
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_scene_name(self, address, *args):
         if len(args) < 2:
@@ -361,7 +387,7 @@ class AbletonBridge:
             idx = len(self.state["scenes"])
             self.state["scenes"].append({"index": idx, "name": f"Scene {idx + 1}"})
         self.state["scenes"][scene_idx]["name"] = name
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_num_tracks(self, address, *args):
         if not args:
@@ -370,6 +396,12 @@ class AbletonBridge:
         if len(self.state["tracks"]) > num_tracks:
             self.state["tracks"] = self.state["tracks"][:num_tracks]
         listened = getattr(self, "_listened_tracks", set())
+        # Prune listeners for tracks removed from the set
+        stale = {i for i in listened if i >= num_tracks}
+        for i in stale:
+            self.osc_client.send_message("/live/track/stop_listen/playing_slot_index", [i])
+            self.osc_client.send_message("/live/track/stop_listen/fired_slot_index", [i])
+        listened -= stale
         for i in range(num_tracks):
             self._ensure_track(i)
             self.osc_client.send_message("/live/track/get/name", [i])
@@ -391,21 +423,21 @@ class AbletonBridge:
                 self.osc_client.send_message("/live/track/start_listen/fired_slot_index", [i])
                 listened.add(i)
         self._listened_tracks = listened
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_track_name(self, address, *args):
         if len(args) < 2:
             return
         track = self._ensure_track(int(args[0]))
         track["name"] = str(args[1])
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_track_has_midi(self, address, *args):
         if len(args) < 2:
             return
         track = self._ensure_track(int(args[0]))
         track["type"] = "midi" if bool(args[1]) else "audio"
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_track_send(self, address, *args):
         if len(args) < 3:
@@ -430,7 +462,7 @@ class AbletonBridge:
                 clip["state"] = "playing"
             elif clip["state"] == "playing":
                 clip["state"] = "stopped"
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_fired_slot(self, address, *args):
         if len(args) < 2:
@@ -444,7 +476,7 @@ class AbletonBridge:
                 clip["state"] = "triggered"
             elif clip["state"] == "triggered":
                 clip["state"] = "stopped"
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_track_color(self, address, *args):
         if len(args) < 2:
@@ -455,7 +487,7 @@ class AbletonBridge:
             track["color"] = f"#{rgb:06X}"
         except (TypeError, ValueError):
             return
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_clips_name(self, address, *args):
         if len(args) < 1:
@@ -464,6 +496,7 @@ class AbletonBridge:
         names = args[1:17]
         track = self._ensure_track(track_idx)
         existing_states = {c["slot"]: c.get("state", "stopped") for c in track.get("clips", [])}
+        existing_names = {c["slot"]: c.get("name", "") for c in track.get("clips", [])}
         clips = []
         for slot, raw_name in enumerate(names):
             name = str(raw_name).strip() if raw_name is not None else ""
@@ -473,9 +506,34 @@ class AbletonBridge:
                     state = "stopped"
                 clips.append({"slot": slot, "name": name, "state": state})
             else:
-                clips.append({"slot": slot, "name": "", "state": "empty"})
+                # Preserve existing non-empty state until has_clip confirms empty vs unnamed clip
+                prev_state = existing_states.get(slot, "empty")
+                prev_name = existing_names.get(slot, "") if prev_state != "empty" else ""
+                clips.append({"slot": slot, "name": prev_name, "state": prev_state})
+                if self.osc_client:
+                    self.osc_client.send_message("/live/clip_slot/get/has_clip", [track_idx, slot])
         track["clips"] = clips
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
+
+    def _on_osc_clip_has_clip(self, address, *args):
+        if len(args) < 3:
+            return
+        track_idx, slot_idx, has_clip = int(args[0]), int(args[1]), bool(args[2])
+        track = self._ensure_track(track_idx)
+        clips = track.setdefault("clips", [])
+        target = next((c for c in clips if c["slot"] == slot_idx), None)
+        if target is None:
+            target = {"slot": slot_idx, "name": "", "state": "empty"}
+            clips.append(target)
+        if has_clip:
+            if not target["name"]:
+                target["name"] = f"Clip {slot_idx + 1}"
+            if target["state"] == "empty":
+                target["state"] = "stopped"
+        else:
+            target["name"] = ""
+            target["state"] = "empty"
+        self.schedule_state_broadcast()
 
     def _on_osc_track_volume(self, address, *args):
         if len(args) < 2:
@@ -559,7 +617,7 @@ class AbletonBridge:
         ]
         for i in range(len(names)):
             self.request_device_sync(track_idx, i)
-        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        self.schedule_state_broadcast()
 
     def _on_osc_param_names(self, address, *args):
         # Expected: track_idx, device_idx, name0 (Device On), name1, ...
@@ -574,7 +632,7 @@ class AbletonBridge:
                 {"index": i, "name": name, "value": 0.0, "min": 0.0, "max": 1.0, "display": "0%"}
                 for i, name in enumerate(names) if i > 0
             ][:16]
-            asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+            self.schedule_state_broadcast()
         except (IndexError, KeyError):
             pass
 
@@ -593,7 +651,7 @@ class AbletonBridge:
                 if idx < len(values):
                     p["value"] = values[idx]
                     p["display"] = f"{int(round(values[idx] * 100))}%"
-            asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+            self.schedule_state_broadcast()
         except (IndexError, KeyError):
             pass
 
@@ -710,6 +768,9 @@ class AbletonBridge:
                 self.state["cue_volume"] = value
                 if not self.mock and self.osc_client:
                     self.osc_client.send_message("/live/song/set/cue_volume", [value])
+            if not self.mock and not getattr(self, "_warned_master_osc", False):
+                self._warned_master_osc = True
+                log.info("Note: stock AbletonOSC does not expose master/cue volume without a Remote Script patch.")
             await self.broadcast({"type": "master_updated", "field": field, "value": value})
             return
 
@@ -851,7 +912,37 @@ class AbletonBridge:
             await self.broadcast({"type": "state", "data": self.state})
             return
 
+    def _extract_query_pin(self, ws: WebSocketServerProtocol) -> str:
+        from urllib.parse import parse_qs, urlparse
+        raw_path = getattr(ws, "path", None)
+        if raw_path is None:
+            req = getattr(ws, "request", None)
+            raw_path = getattr(req, "path", "") if req is not None else ""
+        if not raw_path:
+            return ""
+        qs = parse_qs(urlparse(raw_path).query)
+        vals = qs.get("pin")
+        return vals[0].strip() if vals else ""
+
     async def ws_handler(self, ws: WebSocketServerProtocol):
+        import hmac
+        if self.pin:
+            provided = self._extract_query_pin(ws)
+            if not provided:
+                # Wait briefly for an explicit {"type": "auth", "pin": "..."} message
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                    msg = json.loads(raw)
+                    if msg.get("type") == "auth":
+                        provided = str(msg.get("pin", "")).strip()
+                except Exception:
+                    pass
+            if not provided or not hmac.compare_digest(provided, self.pin):
+                await ws.send(json.dumps({"type": "auth_error", "message": "Invalid or missing bridge PIN."}))
+                await ws.close(code=4001, reason="Unauthorized")
+                log.warning(f"Rejected unauthorized client: {ws.remote_address}")
+                return
+
         self.clients.add(ws)
         log.info(f"Client connected: {ws.remote_address}")
         try:
@@ -868,9 +959,10 @@ class AbletonBridge:
 
 
 class DiscoveryProtocol(asyncio.DatagramProtocol):
-    def __init__(self, host_name: str, ws_port: int):
+    def __init__(self, host_name: str, ws_port: int, pin_required: bool = False):
         self.host_name = host_name
         self.ws_port = ws_port
+        self.pin_required = pin_required
 
     def datagram_received(self, data: bytes, addr):
         if data.strip() == DISCOVERY_MAGIC:
@@ -878,6 +970,7 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
                 "service": "ableton-macro-bridge",
                 "name": self.host_name,
                 "ws_port": self.ws_port,
+                "pin_required": self.pin_required,
             }).encode("utf-8")
             self.transport.sendto(reply, addr)
             log.info(f"Discovery ping answered -> {addr[0]}:{addr[1]}")
@@ -891,19 +984,20 @@ async def main():
     parser.add_argument("--mock", action="store_true", help="Run with simulated tracks/macros")
     parser.add_argument("--name", default=socket.gethostname(), help="Display name for auto-discovery")
     parser.add_argument("--port", type=int, default=WS_PORT, help="WebSocket port")
+    parser.add_argument("--pin", default="", help="Optional PIN required from mobile clients on shared Wi-Fi")
     args = parser.parse_args()
 
-    bridge = AbletonBridge(mock=args.mock, host_name=args.name, ws_port=args.port)
+    bridge = AbletonBridge(mock=args.mock, host_name=args.name, ws_port=args.port, pin=args.pin)
     await bridge.start_osc_listener()
 
     loop = asyncio.get_running_loop()
     transport, _ = await loop.create_datagram_endpoint(
-        lambda: DiscoveryProtocol(args.name, args.port),
+        lambda: DiscoveryProtocol(args.name, args.port, pin_required=bool(bridge.pin)),
         local_addr=("0.0.0.0", DISCOVERY_PORT),
         allow_broadcast=True,
     )
     log.info(f"UDP auto-discovery listening on 0.0.0.0:{DISCOVERY_PORT}")
-    log.info(f"WebSocket bridge listening on ws://0.0.0.0:{args.port} (mock={bridge.mock})")
+    log.info(f"WebSocket bridge listening on ws://0.0.0.0:{args.port} (mock={bridge.mock}, pin={'on' if bridge.pin else 'off'})")
 
     try:
         async with websockets.serve(bridge.ws_handler, "0.0.0.0", args.port):

@@ -75,6 +75,7 @@ data class AppStrings(
     val sendALabel: String,
     val sendBLabel: String,
     val reconnecting: String,
+    val pinLabel: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -133,6 +134,7 @@ val EnglishStrings = AppStrings(
     sendALabel = "SND A",
     sendBLabel = "SND B",
     reconnecting = "Reconnecting...",
+    pinLabel = "PIN (optional)",
 )
 
 val SpanishStrings = AppStrings(
@@ -191,6 +193,7 @@ val SpanishStrings = AppStrings(
     sendALabel = "SND A",
     sendBLabel = "SND B",
     reconnecting = "Reconectando...",
+    pinLabel = "PIN (opcional)",
 )
 
 fun stringsFor(language: AppLanguage?): AppStrings =

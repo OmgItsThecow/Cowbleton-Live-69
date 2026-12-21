@@ -50,6 +50,7 @@ data class DiscoveredBridge(
     val name: String,
     val host: String,
     val port: Int,
+    val pinRequired: Boolean = false,
 )
 
 data class BridgeState(
