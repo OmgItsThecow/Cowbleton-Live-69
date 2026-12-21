@@ -16,6 +16,30 @@ android {
         versionName = (project.findProperty("appVersionName") as? String) ?: "0.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("COWBLETON_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("COWBLETON_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("COWBLETON_KEY_ALIAS")
+                keyPassword = System.getenv("COWBLETON_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            val hasKeystore = !System.getenv("COWBLETON_KEYSTORE_PATH").isNullOrBlank()
+            signingConfig = if (hasKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            isMinifyEnabled = false
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
