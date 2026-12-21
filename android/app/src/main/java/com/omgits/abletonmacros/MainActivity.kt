@@ -2,6 +2,7 @@ package com.omgits.abletonmacros
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -73,24 +74,52 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
+
+data class DeepLinkTarget(val host: String, val port: Int, val pin: String)
 
 class MainActivity : ComponentActivity() {
     private val bridgeClient = BridgeClient()
+    private val pendingDeepLink = MutableStateFlow<DeepLinkTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleDeepLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         setContent {
             AbletonLiveTheme {
-                AbletonMacrosScreen(bridgeClient)
+                val deepLink by pendingDeepLink.collectAsState()
+                AbletonMacrosScreen(
+                    client = bridgeClient,
+                    deepLink = deepLink,
+                    onDeepLinkConsumed = { pendingDeepLink.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (!uri.scheme.equals("cowbleton", ignoreCase = true)) return
+        val host = uri.host?.trim().orEmpty()
+        if (host.isEmpty()) return
+        val port = if (uri.port > 0) uri.port else 8765
+        val pin = uri.getQueryParameter("pin").orEmpty().trim()
+        pendingDeepLink.value = DeepLinkTarget(host, port, pin)
     }
 
     override fun onDestroy() {
@@ -100,7 +129,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AbletonMacrosScreen(client: BridgeClient) {
+fun AbletonMacrosScreen(
+    client: BridgeClient,
+    deepLink: DeepLinkTarget? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val state by client.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -181,6 +214,13 @@ fun AbletonMacrosScreen(client: BridgeClient) {
 
     var showTempoDialog by remember { mutableStateOf(false) }
     if (showTempoDialog && (state.connected || state.reconnecting)) {
+        var tempoDraft by remember(showTempoDialog) { mutableStateOf(state.tempo) }
+        var draggingTempo by remember(showTempoDialog) { mutableStateOf(false) }
+        LaunchedEffect(state.tempo, draggingTempo) {
+            if (!draggingTempo) {
+                tempoDraft = state.tempo
+            }
+        }
         AlertDialog(
             onDismissRequest = { showTempoDialog = false },
             containerColor = AbletonColors.Surface,
@@ -194,7 +234,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 ) {
                     Text(strings.tempoTitle, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${state.tempo.roundToInt()} BPM",
+                        text = "${tempoDraft.roundToInt()} BPM",
                         color = AbletonColors.AccentSoft,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 18.sp,
@@ -205,9 +245,16 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Slider(
-                        value = state.tempo.coerceIn(60f, 200f),
-                        onValueChange = { client.setTempo(it, force = false) },
-                        onValueChangeFinished = { client.setTempo(state.tempo, force = true) },
+                        value = tempoDraft.coerceIn(60f, 200f),
+                        onValueChange = {
+                            draggingTempo = true
+                            tempoDraft = it
+                            client.setTempo(it, force = false)
+                        },
+                        onValueChangeFinished = {
+                            draggingTempo = false
+                            client.setTempo(tempoDraft, force = true)
+                        },
                         valueRange = 60f..200f,
                         colors = SliderDefaults.colors(
                             thumbColor = AbletonColors.AccentSoft,
@@ -223,7 +270,9 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    client.setTempo((state.tempo + delta).roundToInt().toFloat(), force = true)
+                                    val next = (tempoDraft + delta).roundToInt().toFloat().coerceIn(20f, 999f)
+                                    tempoDraft = next
+                                    client.setTempo(next, force = true)
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
@@ -354,18 +403,57 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     var discovered by remember { mutableStateOf<List<DiscoveredBridge>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var showXyPad by remember { mutableStateOf(prefs.getBoolean("last_xy_pad", false)) }
+    var followAbleton by remember { mutableStateOf(prefs.getBoolean("follow_ableton", false)) }
+    var favorites by remember { mutableStateOf(loadFavorites(prefs.getString("favorite_macros", null))) }
     var xParamIdx by remember { mutableStateOf(0) }
     var yParamIdx by remember { mutableStateOf(1) }
     var expandXMenu by remember { mutableStateOf(false) }
     var expandYMenu by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf(prefs.getInt("last_tab", 3)) } // 3=Clips, 1=Mixer, 0=Macros, 2=FX
+    var activeTab by remember { mutableStateOf(prefs.getInt("last_tab", 3)) } // 3=Clips, 1=Mixer, 0=Macros, 4=Favs, 2=FX
     var selectedCategory by remember { mutableStateOf("Todos") }
+
+    fun saveFavoritesList(next: List<FavoriteMacro>) {
+        favorites = next
+        prefs.edit().putString("favorite_macros", saveFavorites(next)).apply()
+    }
+
+    fun isFavoriteMacro(trackIdx: Int, devIdx: Int, paramIdx: Int): Boolean =
+        favorites.any { it.trackIndex == trackIdx && it.deviceIndex == devIdx && it.paramIndex == paramIdx }
+
+    fun toggleFavoriteMacro(trackIdx: Int, devIdx: Int, paramIdx: Int, label: String) {
+        val exists = isFavoriteMacro(trackIdx, devIdx, paramIdx)
+        val next = if (exists) {
+            favorites.filterNot { it.trackIndex == trackIdx && it.deviceIndex == devIdx && it.paramIndex == paramIdx }
+        } else {
+            favorites + FavoriteMacro(trackIdx, devIdx, paramIdx, label)
+        }
+        saveFavoritesList(next)
+    }
 
     // Restore last selected track/device once on launch
     LaunchedEffect(Unit) {
         val lastTrack = prefs.getInt("last_track", 0)
         val lastDevice = prefs.getInt("last_device", 0)
         client.restoreSelection(lastTrack, lastDevice)
+    }
+
+    // Sync Follow Ableton preference into BridgeClient
+    LaunchedEffect(followAbleton) {
+        client.setFollowAbleton(followAbleton)
+        prefs.edit().putBoolean("follow_ableton", followAbleton).apply()
+    }
+
+    // Auto-connect when launched via cowbleton:// QR code deep link
+    LaunchedEffect(deepLink) {
+        val target = deepLink ?: return@LaunchedEffect
+        manualHost = target.host
+        bridgePin = target.pin
+        prefs.edit()
+            .putString("last_host", target.host)
+            .putString("last_pin", target.pin)
+            .apply()
+        client.connect(target.host, target.port, target.pin)
+        onDeepLinkConsumed()
     }
 
     // Persist tab, track, device, and XY mode (don't overwrite track/device while disconnected/empty)
@@ -449,8 +537,23 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val statusLabel = when (state.status) {
+                        ConnectionStatus.DISCONNECTED -> strings.statusDisconnected
+                        ConnectionStatus.CONNECTING ->
+                            if (state.statusDetail.isNotEmpty()) "${strings.statusConnecting} ${state.statusDetail}..."
+                            else strings.statusConnecting
+                        ConnectionStatus.CONNECTED ->
+                            if (state.statusDetail.isNotEmpty()) "${strings.statusConnected} (${state.statusDetail})"
+                            else strings.statusConnected
+                        ConnectionStatus.RECONNECTING ->
+                            if (state.statusDetail.isNotEmpty()) "${strings.reconnecting} (${state.statusDetail})"
+                            else strings.reconnecting
+                        ConnectionStatus.ERROR ->
+                            if (state.statusDetail.isNotEmpty()) "${strings.statusError}: ${state.statusDetail}"
+                            else strings.statusError
+                    }
                     Text(
-                        text = if (state.reconnecting) strings.reconnecting else state.statusText,
+                        text = statusLabel,
                         color = if (state.reconnecting) AbletonColors.Violet else AbletonColors.TextSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -529,6 +632,94 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                             fontWeight = FontWeight.Bold,
                         )
                     }
+                }
+            }
+        }
+
+        // Expanded Transport + AbletonOSC diagnostics bar
+        if (isInSession) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TransportChip(
+                    label = strings.metronome,
+                    active = state.metronome,
+                    activeColor = AbletonColors.Violet,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendTransportAction("metronome")
+                    },
+                )
+                TransportChip(
+                    label = strings.loop,
+                    active = state.loopEnabled,
+                    activeColor = AbletonColors.Cyan,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendTransportAction("loop")
+                    },
+                )
+                TransportChip(
+                    label = strings.record,
+                    active = state.sessionRecord,
+                    activeColor = AbletonColors.Red,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendTransportAction("record")
+                    },
+                )
+                TransportChip(
+                    label = "↶ ${strings.undo}",
+                    active = false,
+                    activeColor = AbletonColors.Amber,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendTransportAction("undo")
+                    },
+                )
+                TransportChip(
+                    label = "↷ ${strings.redo}",
+                    active = false,
+                    activeColor = AbletonColors.Amber,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendTransportAction("redo")
+                    },
+                )
+                TransportChip(
+                    label = strings.captureMidi,
+                    active = false,
+                    activeColor = AbletonColors.Green,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        client.sendTransportAction("capture_midi")
+                    },
+                )
+                val oscColor = if (state.oscConnected) AbletonColors.Green else AbletonColors.Red
+                val oscText = when {
+                    state.oscConnected && state.liveVersion.isNotBlank() -> "Live ${state.liveVersion}"
+                    state.oscConnected -> strings.oscOk
+                    else -> strings.oscMissing
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(oscColor.copy(alpha = 0.14f))
+                        .border(1.dp, oscColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = oscText,
+                        color = oscColor,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
@@ -701,9 +892,9 @@ fun AbletonMacrosScreen(client: BridgeClient) {
 
             // Segmented Top Navigation Bar
             val tabs = if (isLandscape) {
-                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 2 to strings.tabFx)
+                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 4 to strings.tabFavs, 2 to strings.tabFx)
             } else {
-                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 0 to strings.tabMacros, 2 to strings.tabFx)
+                listOf(3 to strings.tabClips, 1 to strings.tabMixer, 0 to strings.tabMacros, 4 to strings.tabFavs, 2 to strings.tabFx)
             }
             Row(
                 modifier = Modifier
@@ -728,9 +919,10 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         Text(
                             text = label,
                             color = if (selected) Color.White else AbletonColors.TextSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -744,6 +936,10 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     strings = strings,
                     showXyPad = showXyPad,
                     onShowXyPadChange = { showXyPad = it },
+                    followAbleton = followAbleton,
+                    onFollowAbletonChange = { followAbleton = it },
+                    isFavorite = ::isFavoriteMacro,
+                    onToggleFavorite = ::toggleFavoriteMacro,
                     xParamIdx = xParamIdx,
                     yParamIdx = yParamIdx,
                     onXParamChange = { xParamIdx = it },
@@ -757,7 +953,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             }
 
             if (isLandscape) {
-                // Split-screen tablet / landscape layout: Clips or Mixer on left, Macros pinned on right
+                // Split-screen tablet / landscape layout: Clips, Mixer, Favs, or FX on left, Macros pinned on right
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -766,6 +962,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         when (activeTab) {
                             1 -> MixerScreen(
                                 tracks = state.tracks,
+                                returnTracks = state.returnTracks,
                                 selectedTrackIndex = state.selectedTrackIndex,
                                 masterVolume = state.masterVolume,
                                 cueVolume = state.cueVolume,
@@ -775,9 +972,19 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 onSetMixer = { trackIdx, field, value, force ->
                                     client.setMixer(trackIdx, field, value, force)
                                 },
+                                onSetReturn = { retIdx, field, value, force ->
+                                    client.setReturn(retIdx, field, value, force)
+                                },
                                 onSetMaster = { field, value, force ->
                                     client.setMaster(field, value, force)
                                 },
+                            )
+                            4 -> FavoritesPanel(
+                                state = state,
+                                favorites = favorites,
+                                strings = strings,
+                                onToggleFavorite = ::toggleFavoriteMacro,
+                                client = client,
                             )
                             2 -> FxBrowserPanel(
                                 state = state,
@@ -795,6 +1002,8 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                                 onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
                                 onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
                                 onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
+                                onToggleMute = { trackIdx, mute -> client.setMixer(trackIdx, "mute", mute, true) },
+                                onToggleSolo = { trackIdx, solo -> client.setMixer(trackIdx, "solo", solo, true) },
                                 onRefresh = { client.requestSync() },
                             )
                         }
@@ -820,10 +1029,13 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
                         onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
                         onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
+                        onToggleMute = { trackIdx, mute -> client.setMixer(trackIdx, "mute", mute, true) },
+                        onToggleSolo = { trackIdx, solo -> client.setMixer(trackIdx, "solo", solo, true) },
                         onRefresh = { client.requestSync() },
                     )
                     1 -> MixerScreen(
                         tracks = state.tracks,
+                        returnTracks = state.returnTracks,
                         selectedTrackIndex = state.selectedTrackIndex,
                         masterVolume = state.masterVolume,
                         cueVolume = state.cueVolume,
@@ -836,9 +1048,19 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         onSetMixer = { trackIdx, field, value, force ->
                             client.setMixer(trackIdx, field, value, force)
                         },
+                        onSetReturn = { retIdx, field, value, force ->
+                            client.setReturn(retIdx, field, value, force)
+                        },
                         onSetMaster = { field, value, force ->
                             client.setMaster(field, value, force)
                         },
+                    )
+                    4 -> FavoritesPanel(
+                        state = state,
+                        favorites = favorites,
+                        strings = strings,
+                        onToggleFavorite = ::toggleFavoriteMacro,
+                        client = client,
                     )
                     2 -> FxBrowserPanel(
                         state = state,
@@ -939,6 +1161,10 @@ private fun MacrosPanel(
     strings: AppStrings,
     showXyPad: Boolean,
     onShowXyPadChange: (Boolean) -> Unit,
+    followAbleton: Boolean,
+    onFollowAbletonChange: (Boolean) -> Unit,
+    isFavorite: (Int, Int, Int) -> Boolean,
+    onToggleFavorite: (Int, Int, Int, String) -> Unit,
     xParamIdx: Int,
     yParamIdx: Int,
     onXParamChange: (Int) -> Unit,
@@ -956,6 +1182,7 @@ private fun MacrosPanel(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             state.tracks.forEach { track ->
                 PillChip(
@@ -996,15 +1223,27 @@ private fun MacrosPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AbletonColors.SurfaceRecessed)
-                    .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                MiniSegment(strings.knobs, !showXyPad) { onShowXyPadChange(false) }
-                MiniSegment(strings.xyPad, showXyPad) { onShowXyPadChange(true) }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AbletonColors.SurfaceRecessed)
+                        .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    MiniSegment(strings.knobs, !showXyPad) { onShowXyPadChange(false) }
+                    MiniSegment(strings.xyPad, showXyPad) { onShowXyPadChange(true) }
+                }
+
+                PillChip(
+                    label = if (followAbleton) "● ${strings.followAbleton}" else strings.followAbleton,
+                    selected = followAbleton,
+                    selectedColor = AbletonColors.Cyan,
+                    onClick = { onFollowAbletonChange(!followAbleton) },
+                )
             }
 
             if (currentTrack != null && currentDevice != null) {
@@ -1124,13 +1363,24 @@ private fun MacrosPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(params, key = { it.index }) { param ->
+                    items(params, key = { "${currentTrack.index}:${currentDevice.index}:${it.index}" }) { param ->
+                        val fav = isFavorite(currentTrack.index, currentDevice.index, param.index)
                         RotaryKnob(
                             label = param.name,
                             value = param.value,
                             displayValue = param.display,
                             accentColor = AbletonColors.Amber,
                             enabled = currentDevice.enabled,
+                            pointerKey = "${currentTrack.index}:${currentDevice.index}:${param.index}",
+                            isFavorite = fav,
+                            onToggleFavorite = {
+                                onToggleFavorite(
+                                    currentTrack.index,
+                                    currentDevice.index,
+                                    param.index,
+                                    "${currentTrack.name} · ${param.name}",
+                                )
+                            },
                             onValueChange = { newVal ->
                                 client.setParam(currentTrack.index, currentDevice.index, param.index, newVal, force = false)
                             },
@@ -1143,6 +1393,132 @@ private fun MacrosPanel(
             }
         }
     }
+}
+
+@Composable
+private fun FavoritesPanel(
+    state: BridgeState,
+    favorites: List<FavoriteMacro>,
+    strings: AppStrings,
+    onToggleFavorite: (Int, Int, Int, String) -> Unit,
+    client: BridgeClient,
+) {
+    if (favorites.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(AbletonColors.Surface)
+                .border(1.dp, AbletonColors.Border, RoundedCornerShape(14.dp))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = strings.favsEmptyHint,
+                color = AbletonColors.TextSecondary,
+                fontSize = 13.sp,
+            )
+        }
+        return
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 136.dp),
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(favorites, key = { "${it.trackIndex}:${it.deviceIndex}:${it.paramIndex}" }) { fav ->
+            val track = state.tracks.firstOrNull { it.index == fav.trackIndex }
+            val device = track?.devices?.firstOrNull { it.index == fav.deviceIndex }
+            val param = device?.params?.firstOrNull { it.index == fav.paramIndex }
+            val enabled = device?.enabled ?: false
+            val displayLabel = if (track != null && param != null) "${track.name} · ${param.name}" else fav.label
+            RotaryKnob(
+                label = displayLabel,
+                value = param?.value ?: 0f,
+                displayValue = param?.display ?: "--",
+                accentColor = AbletonColors.Violet,
+                enabled = enabled && param != null,
+                pointerKey = "fav:${fav.trackIndex}:${fav.deviceIndex}:${fav.paramIndex}",
+                isFavorite = true,
+                onToggleFavorite = {
+                    onToggleFavorite(fav.trackIndex, fav.deviceIndex, fav.paramIndex, displayLabel)
+                },
+                onValueChange = { newVal ->
+                    if (param != null) {
+                        client.setParam(fav.trackIndex, fav.deviceIndex, fav.paramIndex, newVal, force = false)
+                    }
+                },
+                onValueChangeFinished = { finalVal ->
+                    if (param != null) {
+                        client.setParam(fav.trackIndex, fav.deviceIndex, fav.paramIndex, finalVal, force = true)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransportChip(
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (active) activeColor.copy(alpha = 0.25f) else AbletonColors.Surface)
+            .border(1.dp, if (active) activeColor else AbletonColors.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else AbletonColors.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun loadFavorites(raw: String?): List<FavoriteMacro> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        val out = ArrayList<FavoriteMacro>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            out.add(
+                FavoriteMacro(
+                    trackIndex = obj.getInt("t"),
+                    deviceIndex = obj.getInt("d"),
+                    paramIndex = obj.getInt("p"),
+                    label = obj.optString("l", "Macro"),
+                )
+            )
+        }
+        out
+    }.getOrDefault(emptyList())
+}
+
+private fun saveFavorites(list: List<FavoriteMacro>): String {
+    val arr = JSONArray()
+    list.forEach { f ->
+        arr.put(
+            JSONObject()
+                .put("t", f.trackIndex)
+                .put("d", f.deviceIndex)
+                .put("p", f.paramIndex)
+                .put("l", f.label)
+        )
+    }
+    return arr.toString()
 }
 
 @Composable

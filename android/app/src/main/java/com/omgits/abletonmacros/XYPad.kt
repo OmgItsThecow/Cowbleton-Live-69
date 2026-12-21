@@ -3,8 +3,8 @@ package com.omgits.abletonmacros
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,8 +41,6 @@ fun XYPad(
     onValuesChangeFinished: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    val currentX by rememberUpdatedState(xValue)
-    val currentY by rememberUpdatedState(yValue)
     val currentOnValuesChange by rememberUpdatedState(onValuesChange)
     val currentOnFinished by rememberUpdatedState(onValuesChangeFinished)
     val padShape = RoundedCornerShape(14.dp)
@@ -78,22 +76,28 @@ fun XYPad(
                 .background(AbletonColors.SurfaceRecessed)
                 .border(1.dp, AbletonColors.Border, padShape)
                 .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        val ny = (1f - offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                        currentOnValuesChange(nx, ny)
-                        currentOnFinished(nx, ny)
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragEnd = { currentOnFinished(currentX, currentY) },
-                        onDragCancel = { currentOnFinished(currentX, currentY) },
-                    ) { change, _ ->
-                        change.consume()
-                        val nx = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        val ny = (1f - change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                        currentOnValuesChange(nx, ny)
+                    // Track active pointerId independently for smooth multi-touch alongside sibling controls
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        var lastX = (down.position.x / w).coerceIn(0f, 1f)
+                        var lastY = (1f - down.position.y / h).coerceIn(0f, 1f)
+                        down.consume()
+                        currentOnValuesChange(lastX, lastY)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                currentOnFinished(lastX, lastY)
+                                break
+                            }
+                            change.consume()
+                            lastX = (change.position.x / w).coerceIn(0f, 1f)
+                            lastY = (1f - change.position.y / h).coerceIn(0f, 1f)
+                            currentOnValuesChange(lastX, lastY)
+                        }
                     }
                 }
                 .padding(2.dp)

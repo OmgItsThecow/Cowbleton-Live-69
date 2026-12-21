@@ -46,11 +46,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.sin
+import java.util.Locale
+
+fun volumeToDbLabel(vol: Float): String {
+    val v = vol.coerceIn(0f, 1f)
+    if (v <= 0.002f) return "-∞ dB"
+    return if (v >= 0.85f) {
+        val db = ((v - 0.85f) / 0.15f) * 6.0f
+        String.format(Locale.US, "+%.1f dB", db)
+    } else {
+        val norm = (v / 0.85f).toDouble()
+        val db = (20.0 * log10(norm * norm)).coerceAtLeast(-60.0)
+        if (db > -0.05) "0.0 dB" else String.format(Locale.US, "%.1f dB", db)
+    }
+}
 
 @Composable
 fun MixerScreen(
     tracks: List<AbletonTrack>,
+    returnTracks: List<ReturnTrack> = emptyList(),
     selectedTrackIndex: Int,
     masterVolume: Float = 0.85f,
     cueVolume: Float = 0.85f,
@@ -58,6 +74,7 @@ fun MixerScreen(
     onSelectTrack: (Int) -> Unit,
     onCreateTrack: (String) -> Unit,
     onSetMixer: (Int, String, Any, Boolean) -> Unit,
+    onSetReturn: (Int, String, Any, Boolean) -> Unit = { _, _, _, _ -> },
     onSetMaster: (String, Float, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val vScroll = rememberScrollState()
@@ -215,7 +232,7 @@ fun MixerScreen(
 
                         // Vertical Volume Fader
                         Text(
-                            text = "VOL ${(track.volume * 100).toInt()}%",
+                            text = volumeToDbLabel(track.volume),
                             color = AbletonColors.AccentSoft,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
@@ -245,6 +262,104 @@ fun MixerScreen(
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                // Return tracks (between normal tracks and pinned Master)
+                if (returnTracks.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(340.dp)
+                            .background(AbletonColors.BorderActive.copy(alpha = 0.55f))
+                    )
+                    returnTracks.forEach { ret ->
+                        val retColor = remember(ret.colorHex) {
+                            runCatching {
+                                Color(android.graphics.Color.parseColor(ret.colorHex))
+                            }.getOrDefault(AbletonColors.Violet)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AbletonColors.Surface)
+                                .border(1.dp, retColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(retColor)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = ret.name,
+                                color = AbletonColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = strings.returnLabel,
+                                color = retColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                MixerToggle("M", ret.mute, AbletonColors.Amber, Modifier.weight(1f)) {
+                                    onSetReturn(ret.index, "mute", !ret.mute, true)
+                                }
+                                MixerToggle("S", ret.solo, AbletonColors.Violet, Modifier.weight(1f)) {
+                                    onSetReturn(ret.index, "solo", !ret.solo, true)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            val panLabel = when {
+                                ret.pan < -0.05f -> "L ${(-ret.pan * 50).toInt()}"
+                                ret.pan > 0.05f -> "R ${(ret.pan * 50).toInt()}"
+                                else -> "C"
+                            }
+                            MiniKnob(
+                                label = "PAN $panLabel",
+                                value = ((ret.pan + 1f) / 2f).coerceIn(0f, 1f),
+                                accentColor = retColor,
+                                defaultReset = 0.5f,
+                                onValueChange = { onSetReturn(ret.index, "pan", it * 2f - 1f, false) },
+                                onValueChangeFinished = { onSetReturn(ret.index, "pan", it * 2f - 1f, true) },
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = volumeToDbLabel(ret.volume),
+                                color = retColor,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            VerticalFader(
+                                value = ret.volume,
+                                accentColor = retColor,
+                                heightDp = 168,
+                                onValueChange = { onSetReturn(ret.index, "volume", it, false) },
+                                onValueChangeFinished = { onSetReturn(ret.index, "volume", it, true) },
                             )
                         }
                     }
@@ -300,7 +415,7 @@ fun MixerScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "${(masterVolume * 100).toInt()}%",
+                    text = volumeToDbLabel(masterVolume),
                     color = AbletonColors.AccentSoft,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,

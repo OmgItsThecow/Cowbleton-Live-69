@@ -83,6 +83,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Stamp Windows exe version info
+        shell: pwsh
+        run: |
+          $rn = "${{ github.run_number }}"
+          $tuple = "(0, 1, $rn, 0)"
+          $str = "0.1.$rn.0"
+          $content = Get-Content version_info.txt -Raw
+          $content = $content -replace '\(0, 1, 0, 0\)', $tuple
+          $content = $content -replace '0\.1\.0\.0', $str
+          Set-Content version_info.txt $content -Encoding UTF8
+
       - name: Build standalone CowbletonBridge.exe
         run: pyinstaller --onefile --icon icon.ico --version-file version_info.txt --name CowbletonBridge server.py
 

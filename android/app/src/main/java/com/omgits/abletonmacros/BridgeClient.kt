@@ -48,6 +48,13 @@ class BridgeClient {
     private val _state = MutableStateFlow(BridgeState())
     val state: StateFlow<BridgeState> = _state
 
+    @Volatile
+    private var followAbleton: Boolean = false
+
+    fun setFollowAbleton(enabled: Boolean) {
+        followAbleton = enabled
+    }
+
     private val lastSentMs = ConcurrentHashMap<String, Long>()
     private val lastLocalEditMs = ConcurrentHashMap<String, Long>()
     private val sendIntervalMs = 33L       // ~30 Hz max per parameter over Wi-Fi
@@ -116,7 +123,8 @@ class BridgeClient {
         _state.update {
             it.copy(
                 reconnecting = isRetry,
-                statusText = if (isRetry) "Reconectando ($host:$port)..." else "Conectando ($host:$port)...",
+                status = if (isRetry) ConnectionStatus.RECONNECTING else ConnectionStatus.CONNECTING,
+                statusDetail = "$host:$port",
             )
         }
         val request = Request.Builder().url(url).build()
@@ -128,7 +136,8 @@ class BridgeClient {
                     it.copy(
                         connected = true,
                         reconnecting = false,
-                        statusText = "$host:$port",
+                        status = ConnectionStatus.CONNECTED,
+                        statusDetail = "$host:$port",
                     )
                 }
             }
@@ -143,7 +152,8 @@ class BridgeClient {
                 _state.update {
                     it.copy(
                         connected = false,
-                        statusText = "Error: ${t.message ?: "conexión fallida"}",
+                        status = ConnectionStatus.ERROR,
+                        statusDetail = t.message ?: "",
                     )
                 }
                 scheduleReconnect()
@@ -151,7 +161,13 @@ class BridgeClient {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (this@BridgeClient.webSocket !== webSocket) return
-                _state.update { it.copy(connected = false, statusText = "Desconectado") }
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        status = ConnectionStatus.DISCONNECTED,
+                        statusDetail = "",
+                    )
+                }
                 if (!userDisconnected && code != 4001) {
                     scheduleReconnect()
                 }
@@ -172,7 +188,8 @@ class BridgeClient {
         _state.update {
             it.copy(
                 reconnecting = true,
-                statusText = "Reconectando en ${delaySec}s...",
+                status = ConnectionStatus.RECONNECTING,
+                statusDetail = "${delaySec}s",
             )
         }
         reconnectTask = reconnectExecutor.schedule({
@@ -197,7 +214,14 @@ class BridgeClient {
         prev?.close(1000, "user disconnect")
         lastSentMs.clear()
         lastLocalEditMs.clear()
-        _state.update { it.copy(connected = false, reconnecting = false, statusText = "Desconectado") }
+        _state.update {
+            it.copy(
+                connected = false,
+                reconnecting = false,
+                status = ConnectionStatus.DISCONNECTED,
+                statusDetail = "",
+            )
+        }
     }
 
     fun clearNotice() {
@@ -262,6 +286,16 @@ class BridgeClient {
         webSocket?.send(payload.toString())
     }
 
+    fun sendTransportAction(action: String) {
+        when (action) {
+            "metronome" -> _state.update { it.copy(metronome = !it.metronome) }
+            "loop" -> _state.update { it.copy(loopEnabled = !it.loopEnabled) }
+            "record" -> _state.update { it.copy(sessionRecord = !it.sessionRecord) }
+        }
+        val payload = JSONObject().put("type", "transport").put("action", action)
+        webSocket?.send(payload.toString())
+    }
+
     fun setTempo(bpm: Float, force: Boolean = false) {
         val clamped = bpm.coerceIn(20f, 999f)
         val key = "song:tempo"
@@ -299,6 +333,27 @@ class BridgeClient {
             .put("type", "set_master")
             .put("field", field)
             .put("value", clamped.toDouble())
+        webSocket?.send(payload.toString())
+    }
+
+    fun setReturn(index: Int, field: String, value: Any, force: Boolean = false) {
+        val isContinuous = field == "volume" || field == "pan"
+        val key = "return:$index:$field"
+        val now = System.currentTimeMillis()
+        if (isContinuous) {
+            lastLocalEditMs[key] = now
+        }
+        updateReturnLocally(index, field, value)
+        if (!force && isContinuous) {
+            val lastSent = lastSentMs[key] ?: 0L
+            if ((now - lastSent) < sendIntervalMs) return
+            lastSentMs[key] = now
+        }
+        val payload = JSONObject()
+            .put("type", "set_return")
+            .put("index", index)
+            .put("field", field)
+            .put("value", value)
         webSocket?.send(payload.toString())
     }
 
@@ -377,6 +432,7 @@ class BridgeClient {
                 val deviceIdx = json.optInt("device", -1)
                 val paramIdx = json.optInt("param", -1)
                 if (trackIdx < 0 || deviceIdx < 0 || paramIdx < 0) return
+                val display = json.optString("display", "")
                 val key = "$trackIdx:$deviceIdx:$paramIdx"
                 val lastEdit = lastLocalEditMs[key] ?: 0L
                 if ((System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
@@ -385,8 +441,11 @@ class BridgeClient {
                         deviceIdx,
                         paramIdx,
                         json.optDouble("value", 0.0).toFloat(),
-                        json.optString("display", ""),
+                        display,
                     )
+                } else if (display.isNotEmpty() && !display.endsWith("%")) {
+                    // Refresh real unit label (e.g. "2.4 kHz") without moving the knob mid-drag
+                    updateParamDisplayLocally(trackIdx, deviceIdx, paramIdx, display)
                 }
             }
             "device_toggled" -> updateDeviceToggle(
@@ -397,12 +456,25 @@ class BridgeClient {
             "mixer_updated" -> {
                 val trackIdx = json.optInt("track", -1)
                 val field = json.optString("field")
+                val rawValue = json.opt("value") ?: return
                 if (trackIdx < 0 || field.isEmpty()) return
                 val isContinuous = field == "volume" || field == "pan" || field == "send_a" || field == "send_b"
                 val key = "mixer:$trackIdx:$field"
                 val lastEdit = lastLocalEditMs[key] ?: 0L
                 if (!isContinuous || (System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
-                    updateMixerLocally(trackIdx, field, json.get("value"))
+                    updateMixerLocally(trackIdx, field, rawValue)
+                }
+            }
+            "return_updated" -> {
+                val retIdx = json.optInt("index", -1)
+                val field = json.optString("field")
+                val rawValue = json.opt("value") ?: return
+                if (retIdx < 0 || field.isEmpty()) return
+                val isContinuous = field == "volume" || field == "pan"
+                val key = "return:$retIdx:$field"
+                val lastEdit = lastLocalEditMs[key] ?: 0L
+                if (!isContinuous || (System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
+                    updateReturnLocally(retIdx, field, rawValue)
                 }
             }
             "master_updated" -> {
@@ -420,6 +492,22 @@ class BridgeClient {
                 }
             }
             "transport" -> _state.update { it.copy(isPlaying = json.optBoolean("is_playing")) }
+            "transport_flags" -> _state.update { cur ->
+                cur.copy(
+                    metronome = if (json.has("metronome")) json.optBoolean("metronome", cur.metronome) else cur.metronome,
+                    loopEnabled = if (json.has("loop_enabled")) json.optBoolean("loop_enabled", cur.loopEnabled) else cur.loopEnabled,
+                    sessionRecord = if (json.has("session_record")) json.optBoolean("session_record", cur.sessionRecord) else cur.sessionRecord,
+                )
+            }
+            "selection_updated" -> {
+                if (followAbleton) {
+                    _state.update { cur ->
+                        val nextTrack = if (json.has("track")) json.optInt("track", cur.selectedTrackIndex) else cur.selectedTrackIndex
+                        val nextDev = if (json.has("device")) json.optInt("device", cur.selectedDeviceIndex) else 0
+                        cur.copy(selectedTrackIndex = nextTrack, selectedDeviceIndex = nextDev)
+                    }
+                }
+            }
             "tempo" -> {
                 val lastEdit = lastLocalEditMs["song:tempo"] ?: 0L
                 if ((System.currentTimeMillis() - lastEdit) >= echoSuppressMs) {
@@ -438,7 +526,8 @@ class BridgeClient {
                     it.copy(
                         connected = false,
                         reconnecting = false,
-                        statusText = msg,
+                        status = ConnectionStatus.ERROR,
+                        statusDetail = msg,
                         noticeText = msg,
                     )
                 }
@@ -509,6 +598,7 @@ class BridgeClient {
                             slot = cj.getInt("slot"),
                             name = cj.optString("name", ""),
                             state = cj.optString("state", "empty"),
+                            colorHex = cj.optString("color", ""),
                         )
                     )
                 }
@@ -539,6 +629,31 @@ class BridgeClient {
                     devices = devices,
                 )
             )
+        }
+        val prevReturnsByIdx = prevState.returnTracks.associateBy { it.index }
+        val returnsJson = data.optJSONArray("return_tracks")
+        val returnTracks = ArrayList<ReturnTrack>(returnsJson?.length() ?: 0)
+        if (returnsJson != null) {
+            for (r in 0 until returnsJson.length()) {
+                val rj = returnsJson.getJSONObject(r)
+                val rIdx = rj.optInt("index", r)
+                val prevRet = prevReturnsByIdx[rIdx]
+                val rVol = if (prevRet != null && isRecentlyEdited("return:$rIdx:volume", nowMs))
+                    prevRet.volume else rj.optDouble("volume", 0.75).toFloat()
+                val rPan = if (prevRet != null && isRecentlyEdited("return:$rIdx:pan", nowMs))
+                    prevRet.pan else rj.optDouble("pan", 0.0).toFloat()
+                returnTracks.add(
+                    ReturnTrack(
+                        index = rIdx,
+                        name = rj.optString("name", "Return ${rIdx + 1}"),
+                        colorHex = rj.optString("color", if (rIdx == 0) "#9B6BFF" else "#22D3EE"),
+                        volume = rVol.coerceIn(0f, 1f),
+                        pan = rPan.coerceIn(-1f, 1f),
+                        mute = rj.optBoolean("mute", false),
+                        solo = rj.optBoolean("solo", false),
+                    )
+                )
+            }
         }
         val scenesJson = data.optJSONArray("scenes")
         val scenes = ArrayList<AbletonScene>(scenesJson?.length() ?: 0)
@@ -586,15 +701,43 @@ class BridgeClient {
 
             cur.copy(
                 isPlaying = data.optBoolean("is_playing"),
+                metronome = if (data.has("metronome")) data.optBoolean("metronome", cur.metronome) else cur.metronome,
+                loopEnabled = if (data.has("loop_enabled")) data.optBoolean("loop_enabled", cur.loopEnabled) else cur.loopEnabled,
+                sessionRecord = if (data.has("session_record")) data.optBoolean("session_record", cur.sessionRecord) else cur.sessionRecord,
                 tempo = nextTempo,
                 masterVolume = nextMaster,
                 cueVolume = nextCue,
+                oscConnected = if (data.has("osc_connected")) data.optBoolean("osc_connected", cur.oscConnected) else cur.oscConnected,
+                liveVersion = if (data.has("live_version")) data.optString("live_version", cur.liveVersion) else cur.liveVersion,
                 tracks = tracks,
+                returnTracks = if (returnsJson != null) returnTracks else cur.returnTracks,
                 selectedTrackIndex = safeTrackIdx,
                 selectedDeviceIndex = safeDevIdx,
                 scenes = if (scenes.isNotEmpty()) scenes else cur.scenes,
                 availableDevices = if (available.isNotEmpty()) available else cur.availableDevices,
             )
+        }
+    }
+
+    private fun updateReturnLocally(retIndex: Int, field: String, value: Any) {
+        _state.update { cur ->
+            val updated = cur.returnTracks.map { ret ->
+                if (ret.index != retIndex) ret
+                else when (field) {
+                    "volume" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: ret.volume
+                        ret.copy(volume = v.coerceIn(0f, 1f))
+                    }
+                    "pan" -> {
+                        val v = (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: ret.pan
+                        ret.copy(pan = v.coerceIn(-1f, 1f))
+                    }
+                    "mute" -> ret.copy(mute = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: ret.mute))
+                    "solo" -> ret.copy(solo = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: ret.solo))
+                    else -> ret
+                }
+            }
+            cur.copy(returnTracks = updated)
         }
     }
 
@@ -624,6 +767,31 @@ class BridgeClient {
                     "arm" -> track.copy(arm = (value as? Boolean) ?: (value.toString().toBooleanStrictOrNull() ?: track.arm))
                     else -> track
                 }
+            }
+            cur.copy(tracks = updatedTracks)
+        }
+    }
+
+    private fun updateParamDisplayLocally(
+        trackIndex: Int,
+        deviceIndex: Int,
+        paramIndex: Int,
+        display: String,
+    ) {
+        _state.update { cur ->
+            val updatedTracks = cur.tracks.map { track ->
+                if (track.index != trackIndex) track
+                else track.copy(
+                    devices = track.devices.map { dev ->
+                        if (dev.index != deviceIndex) dev
+                        else dev.copy(
+                            params = dev.params.map { param ->
+                                if (param.index != paramIndex) param
+                                else param.copy(display = display)
+                            }
+                        )
+                    }
+                )
             }
             cur.copy(tracks = updatedTracks)
         }

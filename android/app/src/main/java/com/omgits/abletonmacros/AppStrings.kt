@@ -76,6 +76,21 @@ data class AppStrings(
     val sendBLabel: String,
     val reconnecting: String,
     val pinLabel: String,
+    // New performance & diagnostic features
+    val tabFavs: String,
+    val followAbleton: String,
+    val metronome: String,
+    val loop: String,
+    val record: String,
+    val undo: String,
+    val redo: String,
+    val captureMidi: String,
+    val favsEmptyHint: String,
+    val pinFavorite: String,
+    val unpinFavorite: String,
+    val returnLabel: String,
+    val oscOk: String,
+    val oscMissing: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -135,6 +150,20 @@ val EnglishStrings = AppStrings(
     sendBLabel = "SND B",
     reconnecting = "Reconnecting...",
     pinLabel = "PIN (optional)",
+    tabFavs = "★ Favs",
+    followAbleton = "Follow",
+    metronome = "MET",
+    loop = "LOOP",
+    record = "REC",
+    undo = "UNDO",
+    redo = "REDO",
+    captureMidi = "MIDI",
+    favsEmptyHint = "Tap ☆ on any knob in Macros to pin your favorite controls here.",
+    pinFavorite = "Pin to Favorites",
+    unpinFavorite = "Remove from Favorites",
+    returnLabel = "RETURN",
+    oscOk = "OSC OK",
+    oscMissing = "OSC !",
 )
 
 val SpanishStrings = AppStrings(
@@ -194,6 +223,20 @@ val SpanishStrings = AppStrings(
     sendBLabel = "SND B",
     reconnecting = "Reconectando...",
     pinLabel = "PIN (opcional)",
+    tabFavs = "★ Favs",
+    followAbleton = "Seguir",
+    metronome = "MET",
+    loop = "LOOP",
+    record = "REC",
+    undo = "DESH.",
+    redo = "REH.",
+    captureMidi = "MIDI",
+    favsEmptyHint = "Toca ☆ en cualquier knob de Macros para fijar tus controles favoritos aquí.",
+    pinFavorite = "Fijar en Favoritos",
+    unpinFavorite = "Quitar de Favoritos",
+    returnLabel = "RETORNO",
+    oscOk = "OSC OK",
+    oscMissing = "OSC !",
 )
 
 fun stringsFor(language: AppLanguage?): AppStrings =

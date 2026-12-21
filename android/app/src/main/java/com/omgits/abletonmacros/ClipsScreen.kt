@@ -42,6 +42,8 @@ fun ClipsScreen(
     onFireClip: (Int, Int) -> Unit,
     onStopTrack: (Int) -> Unit,
     onFireScene: (Int) -> Unit,
+    onToggleMute: (Int, Boolean) -> Unit = { _, _ -> },
+    onToggleSolo: (Int, Boolean) -> Unit = { _, _ -> },
     onRefresh: () -> Unit = {},
 ) {
     val hScroll = rememberScrollState()
@@ -108,10 +110,11 @@ fun ClipsScreen(
                         modifier = Modifier.width(108.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Track header with top accent bar
+                        // Track header with top accent bar + quick M/S toggles
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(64.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(AbletonColors.Surface)
                                 .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp)),
@@ -125,26 +128,91 @@ fun ClipsScreen(
                             )
                             Text(
                                 text = track.name,
-                                color = AbletonColors.TextPrimary,
+                                color = if (track.mute) AbletonColors.TextMuted else AbletonColors.TextPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                modifier = Modifier.padding(top = 5.dp, bottom = 4.dp, start = 6.dp, end = 6.dp),
                             )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (track.mute) AbletonColors.Amber else AbletonColors.SurfaceHeader)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleMute(track.index, !track.mute)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "M",
+                                        color = if (track.mute) Color.White else AbletonColors.TextSecondary,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (track.solo) AbletonColors.Violet else AbletonColors.SurfaceHeader)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleSolo(track.index, !track.solo)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "S",
+                                        color = if (track.solo) Color.White else AbletonColors.TextSecondary,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
 
                         // Clip slots aligned with scenes
                         scenes.forEach { scene ->
                             val clip = track.clips.firstOrNull { it.slot == scene.index }
                             val state = clip?.state ?: "empty"
+                            val clipColorHex = clip?.colorHex.orEmpty()
+                            val clipAccent = remember(clipColorHex, stripColor) {
+                                if (clipColorHex.isNotBlank()) {
+                                    runCatching {
+                                        Color(android.graphics.Color.parseColor(clipColorHex))
+                                    }.getOrDefault(stripColor)
+                                } else {
+                                    stripColor
+                                }
+                            }
                             val bg = when (state) {
                                 "playing" -> AbletonColors.Green
-                                "triggered" -> AbletonColors.Yellow
-                                "stopped" -> AbletonColors.SurfaceHeader
+                                "triggered" -> AbletonColors.Violet
+                                "stopped" -> clipAccent.copy(alpha = 0.22f)
                                 else -> AbletonColors.SurfaceRecessed
                             }
-                            val fg = if (state == "playing" || state == "triggered") Color.Black else AbletonColors.TextPrimary
+                            val borderColor = when (state) {
+                                "playing" -> clipAccent.copy(alpha = 0.9f)
+                                "triggered" -> AbletonColors.AccentSoft
+                                "stopped" -> clipAccent.copy(alpha = 0.72f)
+                                else -> AbletonColors.Border
+                            }
+                            val fg = when (state) {
+                                "playing" -> Color.Black
+                                "triggered" -> Color.White
+                                else -> AbletonColors.TextPrimary
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -153,8 +221,8 @@ fun ClipsScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(bg)
                                     .border(
-                                        width = 1.dp,
-                                        color = if (state == "stopped") stripColor.copy(alpha = 0.55f) else AbletonColors.Border,
+                                        width = if (state == "playing") 1.5.dp else 1.dp,
+                                        color = borderColor,
                                         shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable(enabled = state != "empty") {
@@ -201,10 +269,11 @@ fun ClipsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(64.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(AbletonColors.Surface)
                         .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
-                        .padding(vertical = 9.dp, horizontal = 6.dp),
+                        .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
