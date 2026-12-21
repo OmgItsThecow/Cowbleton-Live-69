@@ -278,12 +278,16 @@ class AbletonBridge:
         dispatcher.map("/live/song/get/tempo", self._on_osc_tempo)
         dispatcher.map("/live/song/get/is_playing", self._on_osc_is_playing)
         dispatcher.map("/live/song/get/num_tracks", self._on_osc_num_tracks)
+        dispatcher.map("/live/song/get/num_scenes", self._on_osc_num_scenes)
+        dispatcher.map("/live/scene/get/name", self._on_osc_scene_name)
         dispatcher.map("/live/track/get/name", self._on_osc_track_name)
+        dispatcher.map("/live/track/get/color", self._on_osc_track_color)
         dispatcher.map("/live/track/get/volume", self._on_osc_track_volume)
         dispatcher.map("/live/track/get/panning", self._on_osc_track_pan)
         dispatcher.map("/live/track/get/mute", self._on_osc_track_mute)
         dispatcher.map("/live/track/get/solo", self._on_osc_track_solo)
         dispatcher.map("/live/track/get/arm", self._on_osc_track_arm)
+        dispatcher.map("/live/track/get/clips/name", self._on_osc_clips_name)
         dispatcher.map("/live/track/get/devices/name", self._on_osc_device_names)
         dispatcher.map("/live/device/get/parameters/name", self._on_osc_param_names)
         dispatcher.map("/live/device/get/parameters/value", self._on_osc_param_values)
@@ -300,6 +304,7 @@ class AbletonBridge:
         self.osc_client.send_message("/live/song/get/tempo", [])
         self.osc_client.send_message("/live/song/get/is_playing", [])
         self.osc_client.send_message("/live/song/get/num_tracks", [])
+        self.osc_client.send_message("/live/song/get/num_scenes", [])
         log.info("Requested full sync from AbletonOSC")
 
     def _ensure_track(self, track_idx: int) -> Dict[str, Any]:
@@ -309,7 +314,7 @@ class AbletonBridge:
                 "index": i,
                 "name": f"Track {i + 1}",
                 "type": "midi",
-                "color": "#00BCD4",
+                "color": "#9B6BFF",
                 "volume": 0.85,
                 "pan": 0.0,
                 "mute": False,
@@ -320,6 +325,29 @@ class AbletonBridge:
             })
         return self.state["tracks"][track_idx]
 
+    def _on_osc_num_scenes(self, address, *args):
+        if not args:
+            return
+        num_scenes = min(max(0, int(args[0])), 16)
+        self.state["scenes"] = [
+            {"index": i, "name": f"Scene {i + 1}"}
+            for i in range(num_scenes)
+        ]
+        for i in range(num_scenes):
+            self.osc_client.send_message("/live/scene/get/name", [i])
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_scene_name(self, address, *args):
+        if len(args) < 2:
+            return
+        scene_idx = int(args[0])
+        name = str(args[1]).strip() or f"Scene {scene_idx + 1}"
+        while len(self.state["scenes"]) <= scene_idx:
+            idx = len(self.state["scenes"])
+            self.state["scenes"].append({"index": idx, "name": f"Scene {idx + 1}"})
+        self.state["scenes"][scene_idx]["name"] = name
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
     def _on_osc_num_tracks(self, address, *args):
         if not args:
             return
@@ -329,11 +357,13 @@ class AbletonBridge:
         for i in range(num_tracks):
             self._ensure_track(i)
             self.osc_client.send_message("/live/track/get/name", [i])
+            self.osc_client.send_message("/live/track/get/color", [i])
             self.osc_client.send_message("/live/track/get/volume", [i])
             self.osc_client.send_message("/live/track/get/panning", [i])
             self.osc_client.send_message("/live/track/get/mute", [i])
             self.osc_client.send_message("/live/track/get/solo", [i])
             self.osc_client.send_message("/live/track/get/arm", [i])
+            self.osc_client.send_message("/live/track/get/clips/name", [i])
             self.osc_client.send_message("/live/track/get/devices/name", [i])
         asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
 
@@ -342,6 +372,37 @@ class AbletonBridge:
             return
         track = self._ensure_track(int(args[0]))
         track["name"] = str(args[1])
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_track_color(self, address, *args):
+        if len(args) < 2:
+            return
+        track = self._ensure_track(int(args[0]))
+        try:
+            rgb = int(args[1]) & 0xFFFFFF
+            track["color"] = f"#{rgb:06X}"
+        except (TypeError, ValueError):
+            return
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_clips_name(self, address, *args):
+        if len(args) < 1:
+            return
+        track_idx = int(args[0])
+        names = args[1:17]
+        track = self._ensure_track(track_idx)
+        existing_states = {c["slot"]: c.get("state", "stopped") for c in track.get("clips", [])}
+        clips = []
+        for slot, raw_name in enumerate(names):
+            name = str(raw_name).strip() if raw_name is not None else ""
+            if name:
+                state = existing_states.get(slot, "stopped")
+                if state == "empty":
+                    state = "stopped"
+                clips.append({"slot": slot, "name": name, "state": state})
+            else:
+                clips.append({"slot": slot, "name": "", "state": "empty"})
+        track["clips"] = clips
         asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
 
     def _on_osc_track_volume(self, address, *args):

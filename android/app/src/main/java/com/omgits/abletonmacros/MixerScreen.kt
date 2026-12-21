@@ -1,7 +1,10 @@
 package com.omgits.abletonmacros
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,11 +25,20 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +104,7 @@ fun MixerScreen(
 
                 Column(
                     modifier = Modifier
-                        .width(132.dp)
+                        .width(126.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(AbletonColors.Surface)
                         .border(
@@ -146,25 +158,6 @@ fun MixerScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Volume
-                    Text(
-                        text = "VOL ${(track.volume * 100).toInt()}%",
-                        color = AbletonColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Slider(
-                        value = track.volume,
-                        onValueChange = { onSetMixer(track.index, "volume", it, false) },
-                        onValueChangeFinished = { onSetMixer(track.index, "volume", track.volume, true) },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = AbletonColors.AccentSoft,
-                            activeTrackColor = AbletonColors.Amber,
-                            inactiveTrackColor = AbletonColors.SurfaceHeader,
-                        ),
-                    )
-
                     // Pan
                     val panLabel = when {
                         track.pan < -0.05f -> "L ${(-track.pan * 50).toInt()}"
@@ -189,7 +182,25 @@ fun MixerScreen(
                         ),
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Vertical Volume Fader
+                    Text(
+                        text = "VOL ${(track.volume * 100).toInt()}%",
+                        color = AbletonColors.AccentSoft,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    VerticalFader(
+                        value = track.volume,
+                        accentColor = AbletonColors.Amber,
+                        onValueChange = { onSetMixer(track.index, "volume", it, false) },
+                        onValueChangeFinished = { onSetMixer(track.index, "volume", it, true) },
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = { onSelectTrack(track.index) },
                         shape = RoundedCornerShape(10.dp),
@@ -208,6 +219,117 @@ fun MixerScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun VerticalFader(
+    value: Float,
+    accentColor: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentValue by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val haptics = LocalHapticFeedback.current
+
+    val fillBrush = remember(accentColor) {
+        Brush.verticalGradient(colors = listOf(AbletonColors.AccentSoft, accentColor, AbletonColors.Violet))
+    }
+
+    Box(
+        modifier = modifier
+            .width(56.dp)
+            .height(168.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(AbletonColors.SurfaceRecessed)
+            .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnChange(0.85f)
+                        currentOnFinished(0.85f)
+                    },
+                    onTap = { offset ->
+                        val frac = (1f - (offset.y / size.height.toFloat())).coerceIn(0f, 1f)
+                        currentOnChange(frac)
+                        currentOnFinished(frac)
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { currentOnFinished(currentValue) },
+                    onDragCancel = { currentOnFinished(currentValue) },
+                ) { change, _ ->
+                    change.consume()
+                    val frac = (1f - (change.position.y / size.height.toFloat())).coerceIn(0f, 1f)
+                    currentOnChange(frac)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(56.dp)
+                .height(168.dp)
+                .padding(vertical = 12.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val clamped = value.coerceIn(0f, 1f)
+
+            // Subtle scale ticks
+            val tickColor = AbletonColors.BorderActive.copy(alpha = 0.45f)
+            for (i in 0..4) {
+                val ty = h * (i / 4f)
+                drawLine(tickColor, Offset(cx - 16.dp.toPx(), ty), Offset(cx - 9.dp.toPx(), ty), strokeWidth = 1.dp.toPx())
+                drawLine(tickColor, Offset(cx + 9.dp.toPx(), ty), Offset(cx + 16.dp.toPx(), ty), strokeWidth = 1.dp.toPx())
+            }
+
+            // Recessed track slot
+            val trackW = 6.dp.toPx()
+            drawRoundRect(
+                color = AbletonColors.SurfaceHeader,
+                topLeft = Offset(cx - trackW / 2f, 0f),
+                size = Size(trackW, h),
+                cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
+            )
+
+            // Active filled bar from bottom
+            val thumbY = (1f - clamped) * h
+            val fillH = (h - thumbY).coerceAtLeast(0f)
+            if (fillH > 0f) {
+                drawRoundRect(
+                    brush = fillBrush,
+                    topLeft = Offset(cx - trackW / 2f, thumbY),
+                    size = Size(trackW, fillH),
+                    cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
+                )
+            }
+
+            // Fader cap
+            val capW = 30.dp.toPx()
+            val capH = 14.dp.toPx()
+            val capTop = (thumbY - capH / 2f).coerceIn(-capH / 4f, h - capH * 0.75f)
+            drawRoundRect(
+                color = AbletonColors.TextPrimary,
+                topLeft = Offset(cx - capW / 2f, capTop),
+                size = Size(capW, capH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            )
+            // Center groove on cap
+            drawLine(
+                color = AbletonColors.Amber,
+                start = Offset(cx - capW * 0.34f, capTop + capH / 2f),
+                end = Offset(cx + capW * 0.34f, capTop + capH / 2f),
+                strokeWidth = 2.dp.toPx(),
+            )
         }
     }
 }
