@@ -1,0 +1,27 @@
+# Python / Bridge
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+bridge/build/
+bridge/dist/
+*.spec
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+*.iml
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
