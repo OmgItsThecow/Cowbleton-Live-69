@@ -216,13 +216,37 @@ def build_mock_state() -> Dict[str, Any]:
     }
 
 
+def build_empty_state() -> Dict[str, Any]:
+    return {
+        "is_playing": False,
+        "tempo": 120.0,
+        "selected_track": 0,
+        "selected_device": 0,
+        "scenes": [],
+        "available_devices": [
+            {"name": "EQ Eight", "category": "FX"},
+            {"name": "Compressor", "category": "FX"},
+            {"name": "Reverb", "category": "FX"},
+            {"name": "Delay", "category": "FX"},
+            {"name": "Echo", "category": "FX"},
+            {"name": "Saturator", "category": "FX"},
+            {"name": "Auto Filter", "category": "FX"},
+            {"name": "Drum Buss", "category": "FX"},
+            {"name": "Wavetable", "category": "Instrumento"},
+            {"name": "Operator", "category": "Instrumento"},
+            {"name": "Analog", "category": "Instrumento"},
+        ],
+        "tracks": [],
+    }
+
+
 class AbletonBridge:
     def __init__(self, mock: bool = False, host_name: str = "Ableton-PC", ws_port: int = WS_PORT):
         self.mock = mock
         self.host_name = host_name
         self.ws_port = ws_port
         self.clients: Set[WebSocketServerProtocol] = set()
-        self.state: Dict[str, Any] = build_mock_state()
+        self.state: Dict[str, Any] = build_mock_state() if mock else build_empty_state()
         installed = scan_installed_plugins()
         if installed:
             existing_names = {d["name"].lower() for d in self.state["available_devices"]}
@@ -241,6 +265,7 @@ class AbletonBridge:
             except ImportError:
                 log.warning("python-osc not installed. Falling back to --mock mode.")
                 self.mock = True
+                self.state = build_mock_state()
 
     async def start_osc_listener(self):
         if self.mock or not self.osc_client:
@@ -252,6 +277,13 @@ class AbletonBridge:
         dispatcher.map("/live/device/get/parameter/value", self._on_osc_param_value)
         dispatcher.map("/live/song/get/tempo", self._on_osc_tempo)
         dispatcher.map("/live/song/get/is_playing", self._on_osc_is_playing)
+        dispatcher.map("/live/song/get/num_tracks", self._on_osc_num_tracks)
+        dispatcher.map("/live/track/get/name", self._on_osc_track_name)
+        dispatcher.map("/live/track/get/volume", self._on_osc_track_volume)
+        dispatcher.map("/live/track/get/panning", self._on_osc_track_pan)
+        dispatcher.map("/live/track/get/mute", self._on_osc_track_mute)
+        dispatcher.map("/live/track/get/solo", self._on_osc_track_solo)
+        dispatcher.map("/live/track/get/arm", self._on_osc_track_arm)
         dispatcher.map("/live/track/get/devices/name", self._on_osc_device_names)
         dispatcher.map("/live/device/get/parameters/name", self._on_osc_param_names)
         dispatcher.map("/live/device/get/parameters/value", self._on_osc_param_values)
@@ -260,6 +292,92 @@ class AbletonBridge:
         server = AsyncIOOSCUDPServer((ABLETON_OSC_HOST, ABLETON_OSC_RECV_PORT), dispatcher, loop)
         self.osc_server_transport, _ = await server.create_serve_endpoint()
         log.info(f"OSC listener ready on {ABLETON_OSC_HOST}:{ABLETON_OSC_RECV_PORT}")
+        self.request_full_sync()
+
+    def request_full_sync(self):
+        if self.mock or not self.osc_client:
+            return
+        self.osc_client.send_message("/live/song/get/tempo", [])
+        self.osc_client.send_message("/live/song/get/is_playing", [])
+        self.osc_client.send_message("/live/song/get/num_tracks", [])
+        log.info("Requested full sync from AbletonOSC")
+
+    def _ensure_track(self, track_idx: int) -> Dict[str, Any]:
+        while len(self.state["tracks"]) <= track_idx:
+            i = len(self.state["tracks"])
+            self.state["tracks"].append({
+                "index": i,
+                "name": f"Track {i + 1}",
+                "type": "midi",
+                "color": "#00BCD4",
+                "volume": 0.85,
+                "pan": 0.0,
+                "mute": False,
+                "solo": False,
+                "arm": False,
+                "clips": [],
+                "devices": [],
+            })
+        return self.state["tracks"][track_idx]
+
+    def _on_osc_num_tracks(self, address, *args):
+        if not args:
+            return
+        num_tracks = max(0, int(args[0]))
+        if len(self.state["tracks"]) > num_tracks:
+            self.state["tracks"] = self.state["tracks"][:num_tracks]
+        for i in range(num_tracks):
+            self._ensure_track(i)
+            self.osc_client.send_message("/live/track/get/name", [i])
+            self.osc_client.send_message("/live/track/get/volume", [i])
+            self.osc_client.send_message("/live/track/get/panning", [i])
+            self.osc_client.send_message("/live/track/get/mute", [i])
+            self.osc_client.send_message("/live/track/get/solo", [i])
+            self.osc_client.send_message("/live/track/get/arm", [i])
+            self.osc_client.send_message("/live/track/get/devices/name", [i])
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_track_name(self, address, *args):
+        if len(args) < 2:
+            return
+        track = self._ensure_track(int(args[0]))
+        track["name"] = str(args[1])
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+
+    def _on_osc_track_volume(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, val = int(args[0]), float(args[1])
+        self._ensure_track(track_idx)["volume"] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": "volume", "value": val}))
+
+    def _on_osc_track_pan(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, val = int(args[0]), float(args[1])
+        self._ensure_track(track_idx)["pan"] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": "pan", "value": val}))
+
+    def _on_osc_track_mute(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, val = int(args[0]), bool(args[1])
+        self._ensure_track(track_idx)["mute"] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": "mute", "value": val}))
+
+    def _on_osc_track_solo(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, val = int(args[0]), bool(args[1])
+        self._ensure_track(track_idx)["solo"] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": "solo", "value": val}))
+
+    def _on_osc_track_arm(self, address, *args):
+        if len(args) < 2:
+            return
+        track_idx, val = int(args[0]), bool(args[1])
+        self._ensure_track(track_idx)["arm"] = val
+        asyncio.create_task(self.broadcast({"type": "mixer_updated", "track": track_idx, "field": "arm", "value": val}))
 
     def _on_osc_param_value(self, address, *args):
         # Expected: track_idx, device_idx, param_idx, value
@@ -297,16 +415,18 @@ class AbletonBridge:
 
     def _on_osc_device_names(self, address, *args):
         # Expected: track_idx, name1, name2, ...
-        if len(args) < 2:
+        if len(args) < 1:
             return
         track_idx = int(args[0])
         names = [str(n) for n in args[1:]]
-        if track_idx < len(self.state["tracks"]):
-            self.state["tracks"][track_idx]["devices"] = [
-                {"index": i, "name": name, "enabled": True, "params": []}
-                for i, name in enumerate(names)
-            ]
-            asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
+        track = self._ensure_track(track_idx)
+        track["devices"] = [
+            {"index": i, "name": name, "enabled": True, "params": []}
+            for i, name in enumerate(names)
+        ]
+        for i in range(len(names)):
+            self.request_device_sync(track_idx, i)
+        asyncio.create_task(self.broadcast({"type": "state", "data": self.state}))
 
     def _on_osc_param_names(self, address, *args):
         # Expected: track_idx, device_idx, name0 (Device On), name1, ...
@@ -360,6 +480,8 @@ class AbletonBridge:
         cmd = data.get("type")
 
         if cmd == "get_state":
+            if not self.mock:
+                self.request_full_sync()
             await ws.send(json.dumps({"type": "state", "data": self.state}))
             return
 
