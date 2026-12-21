@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 fun MixerScreen(
     tracks: List<AbletonTrack>,
     selectedTrackIndex: Int,
+    strings: AppStrings = SpanishStrings,
     onSelectTrack: (Int) -> Unit,
     onCreateTrack: (String) -> Unit,
     onSetMixer: (Int, String, Any, Boolean) -> Unit,
@@ -56,7 +57,7 @@ fun MixerScreen(
                     .weight(1f)
                     .border(1.dp, AbletonColors.Cyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
             ) {
-                Text("+ Canal MIDI", color = AbletonColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(strings.addMidiTrack, color = AbletonColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             Button(
                 onClick = { onCreateTrack("audio") },
@@ -67,7 +68,7 @@ fun MixerScreen(
                     .weight(1f)
                     .border(1.dp, AbletonColors.Green.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
             ) {
-                Text("+ Canal Audio", color = AbletonColors.Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(strings.addAudioTrack, color = AbletonColors.Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -199,7 +200,7 @@ fun MixerScreen(
                         modifier = Modifier.fillMaxWidth().height(34.dp),
                     ) {
                         Text(
-                            text = if (isSelected) "Activo" else "Macros",
+                            text = if (isSelected) strings.trackActive else strings.trackMacros,
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,

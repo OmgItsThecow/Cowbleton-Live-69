@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 fun ClipsScreen(
     tracks: List<AbletonTrack>,
     scenes: List<AbletonScene>,
+    strings: AppStrings = SpanishStrings,
     onFireClip: (Int, Int) -> Unit,
     onStopTrack: (Int) -> Unit,
     onFireScene: (Int) -> Unit,
@@ -62,18 +63,18 @@ fun ClipsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = if (tracks.isEmpty()) "Sin pistas detectadas" else "Sin escenas en la sesión",
+                    text = if (tracks.isEmpty()) strings.noTracksDetected else strings.noScenesInSession,
                     color = AbletonColors.TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Abre un proyecto en Ableton Live con AbletonOSC activo y presiona Sincronizar.",
+                    text = strings.syncHint,
                     color = AbletonColors.TextSecondary,
                     fontSize = 12.sp,
                 )
                 OutlinedButton(onClick = onRefresh) {
-                    Text("Sincronizar ahora", color = AbletonColors.AccentSoft, fontSize = 12.sp)
+                    Text(strings.syncNow, color = AbletonColors.AccentSoft, fontSize = 12.sp)
                 }
             }
         }
@@ -207,7 +208,7 @@ fun ClipsScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Escenas",
+                        strings.scenesTitle,
                         color = AbletonColors.AccentSoft,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,

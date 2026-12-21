@@ -98,6 +98,61 @@ fun AbletonMacrosScreen(client: BridgeClient) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("cowbleton_prefs", Context.MODE_PRIVATE) }
+    var selectedLanguage by remember {
+        mutableStateOf(AppLanguage.fromCode(prefs.getString("app_language", null)))
+    }
+    var showLanguageDialog by remember { mutableStateOf(selectedLanguage == null) }
+    val strings = stringsFor(selectedLanguage)
+
+    fun setLanguage(lang: AppLanguage) {
+        selectedLanguage = lang
+        prefs.edit().putString("app_language", lang.code).apply()
+        showLanguageDialog = false
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { if (selectedLanguage != null) showLanguageDialog = false },
+            containerColor = AbletonColors.Surface,
+            titleContentColor = AbletonColors.TextPrimary,
+            textContentColor = AbletonColors.TextSecondary,
+            title = {
+                Text(
+                    "Choose language / Elige tu idioma",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "You can change this anytime from the top bar.\nPuedes cambiarlo cuando quieras desde la barra superior.",
+                        fontSize = 12.sp,
+                        color = AbletonColors.TextSecondary,
+                    )
+                    Button(
+                        onClick = { setLanguage(AppLanguage.EN) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.Amber),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("English", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = { setLanguage(AppLanguage.ES) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.SurfaceHeader),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, AbletonColors.Violet.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+                    ) {
+                        Text("Español", color = AbletonColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {},
+        )
+    }
 
     var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
@@ -113,77 +168,82 @@ fun AbletonMacrosScreen(client: BridgeClient) {
         }
     }
 
-    availableUpdate?.let { info ->
-        AlertDialog(
-            onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
-            containerColor = AbletonColors.Surface,
-            titleContentColor = AbletonColors.TextPrimary,
-            textContentColor = AbletonColors.TextSecondary,
-            title = { Text("Actualización disponible: v${info.version}", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Versión actual: v${AndroidAppUpdater.currentVersion}",
-                        color = AbletonColors.TextMuted,
-                        fontSize = 12.sp,
-                    )
-                    if (info.notes.isNotBlank()) {
-                        Text(info.notes.take(400), fontSize = 13.sp, color = AbletonColors.TextPrimary)
-                    }
-                    if (isDownloadingUpdate) {
-                        LinearProgressIndicator(
-                            progress = { updateProgress },
-                            color = AbletonColors.Amber,
-                            trackColor = AbletonColors.SurfaceHeader,
-                            modifier = Modifier.fillMaxWidth(),
+    if (!showLanguageDialog) {
+        availableUpdate?.let { info ->
+            AlertDialog(
+                onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
+                containerColor = AbletonColors.Surface,
+                titleContentColor = AbletonColors.TextPrimary,
+                textContentColor = AbletonColors.TextSecondary,
+                title = { Text("${strings.updateTitle}: v${info.version}", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "${strings.updateCurrentVersion}: v${AndroidAppUpdater.currentVersion}",
+                            color = AbletonColors.TextMuted,
+                            fontSize = 12.sp,
                         )
+                        if (info.notes.isNotBlank()) {
+                            Text(info.notes.take(400), fontSize = 13.sp, color = AbletonColors.TextPrimary)
+                        }
+                        if (isDownloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress },
+                                color = AbletonColors.Amber,
+                                trackColor = AbletonColors.SurfaceHeader,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        updateStatusMessage?.let { msg ->
+                            Text(msg, color = AbletonColors.AccentSoft, fontSize = 12.sp)
+                        }
                     }
-                    updateStatusMessage?.let { msg ->
-                        Text(msg, color = AbletonColors.AccentSoft, fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isDownloadingUpdate,
-                    colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.Amber),
-                    onClick = {
-                        scope.launch {
-                            isDownloadingUpdate = true
-                            updateProgress = 0f
-                            updateStatusMessage = "Descargando APK..."
-                            val downloadRes = withContext(Dispatchers.IO) {
-                                AndroidAppUpdater.downloadApk(context, info) { downloaded, total ->
-                                    if (total > 0L) {
-                                        updateProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isDownloadingUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = AbletonColors.Amber),
+                        onClick = {
+                            scope.launch {
+                                isDownloadingUpdate = true
+                                updateProgress = 0f
+                                updateStatusMessage = strings.updateDownloading
+                                val downloadRes = withContext(Dispatchers.IO) {
+                                    AndroidAppUpdater.downloadApk(context, info) { downloaded, total ->
+                                        if (total > 0L) {
+                                            updateProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        }
                                     }
                                 }
+                                isDownloadingUpdate = false
+                                downloadRes.onSuccess { file ->
+                                    val installRes = AndroidAppUpdater.installDownloadedApk(context, file)
+                                    updateStatusMessage = installRes.getOrElse { it.message ?: strings.updateInstallError }
+                                }.onFailure { err ->
+                                    updateStatusMessage = err.message ?: strings.updateDownloadError
+                                }
                             }
-                            isDownloadingUpdate = false
-                            downloadRes.onSuccess { file ->
-                                val installRes = AndroidAppUpdater.installDownloadedApk(context, file)
-                                updateStatusMessage = installRes.getOrElse { it.message ?: "Error al instalar" }
-                            }.onFailure { err ->
-                                updateStatusMessage = err.message ?: "Error al descargar"
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (isDownloadingUpdate) "Descargando..." else "Descargar e instalar", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isDownloadingUpdate,
-                    onClick = {
-                        AndroidAppUpdater.setSkippedVersion(context, info.version)
-                        availableUpdate = null
-                    },
-                ) {
-                    Text("Omitir", color = AbletonColors.TextSecondary)
-                }
-            },
-        )
+                        },
+                    ) {
+                        Text(
+                            if (isDownloadingUpdate) strings.updateDownloading else strings.updateDownloadInstall,
+                            color = Color.White,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isDownloadingUpdate,
+                        onClick = {
+                            AndroidAppUpdater.setSkippedVersion(context, info.version)
+                            availableUpdate = null
+                        },
+                    ) {
+                        Text(strings.updateSkip, color = AbletonColors.TextSecondary)
+                    }
+                },
+            )
+        }
     }
 
     var manualHost by remember { mutableStateOf(prefs.getString("last_host", "192.168.1.100") ?: "192.168.1.100") }
@@ -269,11 +329,28 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 }
             }
 
-            if (state.connected) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AbletonColors.SurfaceHeader)
+                        .border(1.dp, AbletonColors.Border, RoundedCornerShape(10.dp))
+                        .clickable { showLanguageDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
+                    Text(
+                        text = strings.languageCode.uppercase(),
+                        color = AbletonColors.AccentSoft,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                if (state.connected) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -298,7 +375,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         ),
                     ) {
                         Text(
-                            text = if (state.isPlaying) "■ STOP" else "▶ PLAY",
+                            text = if (state.isPlaying) strings.stop else strings.play,
                             color = if (state.isPlaying) Color.Black else Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -323,13 +400,13 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Conectar a Ableton Live",
+                        text = strings.connectTitle,
                         color = AbletonColors.TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Abre CowbletonBridge.exe en tu PC en el mismo Wi-Fi y toca Autodescubrir.",
+                        text = strings.connectSubtitle,
                         color = AbletonColors.TextSecondary,
                         fontSize = 12.sp,
                     )
@@ -350,7 +427,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (scanning) "Buscando PCs en Wi-Fi..." else "Autodescubrir Ableton en Red Local",
+                        text = if (scanning) strings.autoDiscovering else strings.autoDiscover,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -359,7 +436,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 if (discovered.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "PCs encontradas",
+                            text = strings.pcsFound,
                             color = AbletonColors.AccentSoft,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -391,7 +468,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     OutlinedTextField(
                         value = manualHost,
                         onValueChange = { manualHost = it },
-                        label = { Text("IP manual de la PC", fontSize = 12.sp) },
+                        label = { Text(strings.manualIpLabel, fontSize = 12.sp) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = AbletonColors.Amber,
@@ -411,13 +488,13 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         modifier = Modifier.border(1.dp, AbletonColors.BorderActive, RoundedCornerShape(10.dp)),
                     ) {
-                        Text("Conectar", color = AbletonColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text(strings.connectBtn, color = AbletonColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         } else {
             // Segmented Top Navigation Bar
-            val tabs = listOf(3 to "Clips", 1 to "Mixer", 0 to "Macros", 2 to "+ FX")
+            val tabs = listOf(3 to strings.tabClips, 1 to strings.tabMixer, 0 to strings.tabMacros, 2 to strings.tabFx)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -466,6 +543,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 ClipsScreen(
                     tracks = state.tracks,
                     scenes = state.scenes,
+                    strings = strings,
                     onFireClip = { trackIdx, slot -> client.fireClip(trackIdx, slot) },
                     onStopTrack = { trackIdx -> client.stopTrackClips(trackIdx) },
                     onFireScene = { sceneIdx -> client.fireScene(sceneIdx) },
@@ -478,6 +556,7 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                 MixerScreen(
                     tracks = state.tracks,
                     selectedTrackIndex = state.selectedTrackIndex,
+                    strings = strings,
                     onSelectTrack = { idx ->
                         client.selectTrack(idx)
                         activeTab = 0
@@ -491,10 +570,15 @@ fun AbletonMacrosScreen(client: BridgeClient) {
             }
 
             if (activeTab == 2) {
-                val categories = listOf("Todos", "FX", "Instrumento", "Plugin")
+                val categories = listOf(
+                    "Todos" to strings.catAll,
+                    "FX" to strings.catFx,
+                    "Instrumento" to strings.catInstrument,
+                    "Plugin" to strings.catPlugin,
+                )
                 val currentTrack = state.tracks.firstOrNull { it.index == state.selectedTrackIndex }
                 Text(
-                    text = "Agregar a: ${currentTrack?.name ?: "Ningún canal"}",
+                    text = "${strings.addToTrack}: ${currentTrack?.name ?: strings.noTrackSelected}",
                     color = AbletonColors.AccentSoft,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -504,11 +588,11 @@ fun AbletonMacrosScreen(client: BridgeClient) {
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    categories.forEach { cat ->
+                    categories.forEach { (catKey, catLabel) ->
                         PillChip(
-                            label = cat,
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
+                            label = catLabel,
+                            selected = selectedCategory == catKey,
+                            onClick = { selectedCategory = catKey },
                         )
                     }
                 }
