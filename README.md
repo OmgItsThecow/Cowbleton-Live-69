@@ -1,4 +1,6 @@
-# Cowbleton Live 69 (AbletonMacroControl)
+[English](README.md) | [Español](README.es.md)
+
+# Cowbleton Live 69
 
 A native Android controller (**Kotlin + Jetpack Compose**) and standalone Windows bridge for **Ableton Live** — control Clips, Scenes, Mixer, Macros, and FX over local Wi-Fi.
 
@@ -6,7 +8,7 @@ A native Android controller (**Kotlin + Jetpack Compose**) and standalone Window
 
 ## Download
 
-Get the latest release from [GitHub Releases](https://github.com/OmgItsThecow/AbletonMacroControl/releases/latest):
+Get the latest release from [GitHub Releases](https://github.com/OmgItsThecow/Cowbleton-Live-69/releases/latest):
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |
@@ -40,8 +42,8 @@ Get the latest release from [GitHub Releases](https://github.com/OmgItsThecow/Ab
 ### Python Bridge
 
 ```bash
-git clone https://github.com/OmgItsThecow/AbletonMacroControl.git
-cd AbletonMacroControl/bridge
+git clone https://github.com/OmgItsThecow/Cowbleton-Live-69.git
+cd Cowbleton-Live-69/bridge
 pip install -r requirements.txt
 
 # Connect to Ableton Live (requires AbletonOSC):
