@@ -1,5 +1,7 @@
 package com.omgits.abletonmacros
 
+import androidx.compose.runtime.Immutable
+
 enum class AppLanguage(val code: String, val displayName: String) {
     EN("en", "English"),
     ES("es", "Español");
@@ -10,6 +12,7 @@ enum class AppLanguage(val code: String, val displayName: String) {
     }
 }
 
+@Immutable
 data class AppStrings(
     val languageCode: String,
     val chooseLanguageTitle: String,
@@ -91,6 +94,16 @@ data class AppStrings(
     val returnLabel: String,
     val oscOk: String,
     val oscMissing: String,
+    // UX upgrades
+    val stopAllClips: String,
+    val fineMode: String,
+    val tryDemo: String,
+    val demoStatus: String,
+    val snapshotsLabel: String,
+    val snapshotsHint: String,
+    val addTrackTitle: String,
+    val midiShort: String,
+    val audioShort: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -164,6 +177,15 @@ val EnglishStrings = AppStrings(
     returnLabel = "RETURN",
     oscOk = "OSC OK",
     oscMissing = "OSC !",
+    stopAllClips = "■ Stop All",
+    fineMode = "FINE",
+    tryDemo = "Try Demo Mode (Offline)",
+    demoStatus = "Demo Mode",
+    snapshotsLabel = "SNAP",
+    snapshotsHint = "Tap: recall · Hold: save",
+    addTrackTitle = "ADD TRACK",
+    midiShort = "+ MIDI",
+    audioShort = "+ AUDIO",
 )
 
 val SpanishStrings = AppStrings(
@@ -237,6 +259,15 @@ val SpanishStrings = AppStrings(
     returnLabel = "RETORNO",
     oscOk = "OSC OK",
     oscMissing = "OSC !",
+    stopAllClips = "■ Parar Todo",
+    fineMode = "FINO",
+    tryDemo = "Probar Modo Demo (Sin PC)",
+    demoStatus = "Modo Demo",
+    snapshotsLabel = "SNAP",
+    snapshotsHint = "Toca: cargar · Mantén: guardar",
+    addTrackTitle = "NUEVO CANAL",
+    midiShort = "+ MIDI",
+    audioShort = "+ AUDIO",
 )
 
 fun stringsFor(language: AppLanguage?): AppStrings =

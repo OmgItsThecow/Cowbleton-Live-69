@@ -42,6 +42,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+private val KnobCardShape = RoundedCornerShape(12.dp)
+private val KnobFavShape = RoundedCornerShape(6.dp)
+private val KnobRimColor = AbletonColors.Border.copy(alpha = 0.6f)
+
 @Composable
 fun RotaryKnob(
     label: String,
@@ -49,14 +53,18 @@ fun RotaryKnob(
     displayValue: String,
     accentColor: Color = AbletonColors.Amber,
     enabled: Boolean = true,
-    pointerKey: Any = Unit,
+    fineMode: Boolean = false,
+    pointerKey: String = "",
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onDragStateChange: (Boolean) -> Unit = {},
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentValue by rememberUpdatedState(value)
+    val currentFine by rememberUpdatedState(fineMode)
+    val currentOnDragStateChange by rememberUpdatedState(onDragStateChange)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
     val haptics = LocalHapticFeedback.current
@@ -70,14 +78,14 @@ fun RotaryKnob(
             Brush.linearGradient(colors = listOf(AbletonColors.TextMuted, AbletonColors.TextMuted))
         }
     }
-    val cardShape = RoundedCornerShape(12.dp)
+    val glowColor = remember(accentColor) { accentColor.copy(alpha = 0.22f) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(cardShape)
+            .clip(KnobCardShape)
             .background(AbletonColors.Surface)
-            .border(1.dp, AbletonColors.Border, cardShape)
+            .border(1.dp, AbletonColors.Border, KnobCardShape)
             .pointerInput(pointerKey) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -89,26 +97,37 @@ fun RotaryKnob(
             }
             .pointerInput(pointerKey) {
                 // Track each knob's own pointerId so multiple fingers can turn knobs simultaneously
+                // and lock parent LazyVerticalGrid scrolling while actively dragging a knob.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pointerId = down.id
                     var localVal = currentValue
                     var dragged = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                        if (!change.pressed) {
-                            if (dragged) {
-                                currentOnFinished(localVal)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (dragged) {
+                                    currentOnFinished(localVal)
+                                }
+                                break
                             }
-                            break
+                            val dy = change.positionChange().y
+                            if (dragged || abs(dy) > 1.5f) {
+                                if (!dragged) {
+                                    dragged = true
+                                    currentOnDragStateChange(true)
+                                }
+                                change.consume()
+                                val divisor = if (currentFine) 1120f else 280f
+                                localVal = (localVal - dy / divisor).coerceIn(0f, 1f)
+                                currentOnValueChange(localVal)
+                            }
                         }
-                        val dy = change.positionChange().y
-                        if (dragged || abs(dy) > 1.5f) {
-                            dragged = true
-                            change.consume()
-                            localVal = (localVal - dy / 280f).coerceIn(0f, 1f)
-                            currentOnValueChange(localVal)
+                    } finally {
+                        if (dragged) {
+                            currentOnDragStateChange(false)
                         }
                     }
                 }
@@ -143,13 +162,14 @@ fun RotaryKnob(
                 val outerR = arcSize / 2f
 
                 // Recessed dial face with subtle rim
+                val arcStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                 drawCircle(
                     color = AbletonColors.SurfaceRecessed,
                     radius = outerR - strokeWidth * 0.85f,
                     center = Offset(cx, cy),
                 )
                 drawCircle(
-                    color = AbletonColors.Border.copy(alpha = 0.6f),
+                    color = KnobRimColor,
                     radius = outerR - strokeWidth * 0.85f,
                     center = Offset(cx, cy),
                     style = Stroke(width = 1.dp.toPx()),
@@ -163,13 +183,13 @@ fun RotaryKnob(
                     useCenter = false,
                     topLeft = topLeft,
                     size = Size(arcSize, arcSize),
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    style = arcStroke,
                 )
 
                 // Soft glow under active arc
                 if (enabled && clamped > 0.005f) {
                     drawArc(
-                        color = accentColor.copy(alpha = 0.22f),
+                        color = glowColor,
                         startAngle = startAngle,
                         sweepAngle = sweepTotal * clamped,
                         useCenter = false,
@@ -188,7 +208,7 @@ fun RotaryKnob(
                         useCenter = false,
                         topLeft = topLeft,
                         size = Size(arcSize, arcSize),
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                        style = arcStroke,
                     )
                 }
 
@@ -222,7 +242,7 @@ fun RotaryKnob(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(KnobFavShape)
                     .clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleFavorite()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
@@ -11,6 +12,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+@Immutable
 data class ReleaseUpdateInfo(
     val version: String,
     val tagName: String,

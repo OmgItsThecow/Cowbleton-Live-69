@@ -127,6 +127,7 @@ def build_mock_state() -> Dict[str, Any]:
         "selected_device": 0,
         "live_version": "Mock 12.1",
         "osc_connected": True,
+        "supports_device_load": True,
         "scenes": [
             {"index": 0, "name": "Intro"},
             {"index": 1, "name": "Verse"},
@@ -298,6 +299,7 @@ def build_empty_state() -> Dict[str, Any]:
         "selected_device": 0,
         "live_version": "",
         "osc_connected": False,
+        "supports_device_load": False,
         "scenes": [],
         "return_tracks": [],
         "available_devices": [
@@ -1221,6 +1223,16 @@ class AbletonBridge:
                 await self.broadcast({"type": "state", "data": self.state})
             except (IndexError, KeyError):
                 pass
+            return
+
+        if cmd == "stop_all_clips":
+            if not self.mock and self.osc_client:
+                self.osc_client.send_message("/live/song/stop_all_clips", [])
+            for track in self.state["tracks"]:
+                for clip in track.get("clips", []):
+                    if clip["state"] != "empty":
+                        clip["state"] = "stopped"
+            await self.broadcast({"type": "state", "data": self.state})
             return
 
         if cmd == "fire_scene":

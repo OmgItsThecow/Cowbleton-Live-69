@@ -1,5 +1,8 @@
 package com.omgits.abletonmacros
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class MacroParam(
     val index: Int,
     val name: String,
@@ -7,6 +10,7 @@ data class MacroParam(
     val display: String,
 )
 
+@Immutable
 data class AbletonDevice(
     val index: Int,
     val name: String,
@@ -14,11 +18,13 @@ data class AbletonDevice(
     val params: List<MacroParam>,
 )
 
+@Immutable
 data class AvailableDevice(
     val name: String,
     val category: String,
 )
 
+@Immutable
 data class AbletonClip(
     val slot: Int,
     val name: String,
@@ -26,11 +32,13 @@ data class AbletonClip(
     val colorHex: String = "",
 )
 
+@Immutable
 data class AbletonScene(
     val index: Int,
     val name: String,
 )
 
+@Immutable
 data class ReturnTrack(
     val index: Int,
     val name: String,
@@ -41,6 +49,7 @@ data class ReturnTrack(
     val solo: Boolean = false,
 )
 
+@Immutable
 data class FavoriteMacro(
     val trackIndex: Int,
     val deviceIndex: Int,
@@ -48,6 +57,7 @@ data class FavoriteMacro(
     val label: String,
 )
 
+@Immutable
 data class AbletonTrack(
     val index: Int,
     val name: String,
@@ -64,6 +74,7 @@ data class AbletonTrack(
     val devices: List<AbletonDevice>,
 )
 
+@Immutable
 data class DiscoveredBridge(
     val name: String,
     val host: String,
@@ -79,6 +90,12 @@ enum class ConnectionStatus {
     ERROR,
 }
 
+@Immutable
+data class ImmutableListHolder<T>(
+    val items: List<T> = emptyList(),
+)
+
+@Immutable
 data class BridgeState(
     val connected: Boolean = false,
     val reconnecting: Boolean = false,
@@ -91,6 +108,8 @@ data class BridgeState(
     val cueVolume: Float = 0.85f,
     val oscConnected: Boolean = false,
     val liveVersion: String = "",
+    val supportsDeviceLoad: Boolean = false,
+    val demoMode: Boolean = false,
     val tracks: List<AbletonTrack> = emptyList(),
     val returnTracks: List<ReturnTrack> = emptyList(),
     val scenes: List<AbletonScene> = emptyList(),

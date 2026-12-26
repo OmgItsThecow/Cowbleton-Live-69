@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +30,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val XyPadShape = RoundedCornerShape(14.dp)
+private val XyCrosshairYColor = AbletonColors.Cyan.copy(alpha = 0.45f)
+private val XyHaloOuterColor = AbletonColors.Violet.copy(alpha = 0.22f)
 
 @Composable
 fun XYPad(
@@ -43,7 +48,8 @@ fun XYPad(
 ) {
     val currentOnValuesChange by rememberUpdatedState(onValuesChange)
     val currentOnFinished by rememberUpdatedState(onValuesChangeFinished)
-    val padShape = RoundedCornerShape(14.dp)
+    val crosshairXColor = remember(accentColor) { accentColor.copy(alpha = 0.45f) }
+    val haloInnerColor = remember(accentColor) { accentColor.copy(alpha = 0.32f) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -72,9 +78,9 @@ fun XYPad(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(padShape)
+                .clip(XyPadShape)
                 .background(AbletonColors.SurfaceRecessed)
-                .border(1.dp, AbletonColors.Border, padShape)
+                .border(1.dp, AbletonColors.Border, XyPadShape)
                 .pointerInput(Unit) {
                     // Track active pointerId independently for smooth multi-touch alongside sibling controls
                     awaitEachGesture {
@@ -119,12 +125,13 @@ fun XYPad(
                 val py = (1f - yValue.coerceIn(0f, 1f)) * h
 
                 // Crosshair
-                drawLine(accentColor.copy(alpha = 0.45f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.5.dp.toPx())
-                drawLine(AbletonColors.Cyan.copy(alpha = 0.45f), Offset(0f, py), Offset(w, py), strokeWidth = 1.5.dp.toPx())
+                val crossStroke = 1.5.dp.toPx()
+                drawLine(crosshairXColor, Offset(px, 0f), Offset(px, h), strokeWidth = crossStroke)
+                drawLine(XyCrosshairYColor, Offset(0f, py), Offset(w, py), strokeWidth = crossStroke)
 
                 // Layered puck with soft orchid-violet halo
-                drawCircle(AbletonColors.Violet.copy(alpha = 0.22f), radius = 28.dp.toPx(), center = Offset(px, py))
-                drawCircle(accentColor.copy(alpha = 0.32f), radius = 18.dp.toPx(), center = Offset(px, py))
+                drawCircle(XyHaloOuterColor, radius = 28.dp.toPx(), center = Offset(px, py))
+                drawCircle(haloInnerColor, radius = 18.dp.toPx(), center = Offset(px, py))
                 drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(px, py))
                 drawCircle(accentColor, radius = 4.5.dp.toPx(), center = Offset(px, py))
             }
